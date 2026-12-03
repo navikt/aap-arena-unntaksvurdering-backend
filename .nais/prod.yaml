@@ -1,0 +1,87 @@
+apiVersion: nais.io/v1alpha1
+kind: Application
+metadata:
+  name: unntaksvurdering
+  namespace: aap
+  labels:
+    team: aap
+    systemkatalog.nav.no/system: SK-268
+spec:
+  image: {{image}}
+  port: 8080
+  ingresses:
+    - https://aap-unntaksvurdering.intern.nav.no
+  resources:
+    limits:
+      memory: 1024Mi
+    requests:
+      cpu: 200m
+      memory: 512Mi
+  terminationGracePeriodSeconds: 30
+  liveness:
+    path: /actuator/live
+    initialDelay: 5
+    periodSeconds: 5
+    failureThreshold: 10
+  readiness:
+    path: /actuator/ready
+    initialDelay: 5
+    periodSeconds: 5
+    failureThreshold: 10
+  prometheus:
+    enabled: true
+    path: /actuator/metrics
+  observability:
+    autoInstrumentation:
+      enabled: true
+      runtime: java
+    logging:
+      destinations:
+        - id: elastic
+        - id: loki
+  azure:
+    application:
+      enabled: true
+      allowAllUsers: true
+      claims:
+        extra:
+          - "NAVident"
+          - "azp_name"
+        groups:
+          - id: ee2a0374-97a6-462e-9a05-3cb7be3d8fc5 #NAIS_TEAM_AAP
+          - id: ec868c89-5d4f-47b4-8298-e954035d3873 # 0000-GA-AAP_DRIFT_LES
+  gcp:
+    sqlInstances:
+      - type: POSTGRES_17
+        tier: db-custom-1-3840
+        diskAutoresize: true
+        highAvailability: true
+        pointInTimeRecovery: true
+        databases:
+          - name: unntaksvurdering
+            envVarPrefix: DB
+  accessPolicy:
+    inbound:
+      rules:
+        - application: saksbehandling
+    outbound:
+      rules:
+        - application: tilgang
+        - application: logging
+          namespace: nais-system
+      external:
+        - host: arenaoppslag.prod-fss-pub.nais.io
+        - host: pdl-api.prod-fss-pub.nais.io
+  env:
+    - name: INTEGRASJON_TILGANG_URL
+      value: http://tilgang
+    - name: INTEGRASJON_TILGANG_SCOPE
+      value: api://prod-gcp.aap.tilgang/.default
+    - name: INTEGRASJON_ARENAOPPSLAG_URL
+      value: https://arenaoppslag.prod-fss-pub.nais.io
+    - name: INTEGRASJON_ARENAOPPSLAG_SCOPE
+      value: api://prod-fss.aap.arenaoppslag/.default
+    - name: INTEGRASJON_PDL_URL
+      value: https://pdl-api.prod-fss-pub.nais.io
+    - name: INTEGRASJON_PDL_SCOPE
+      value: api://prod-fss.pdl.pdl-api/.default

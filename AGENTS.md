@@ -1,0 +1,129 @@
+# aap-unntaksvurdering – instruksjoner for KI-agenter
+
+Enkel Ktor-backend for unntaksvurdering etter folketrygdloven § 11-12 (AAP). Kjører i GCP på Nais (dev-gcp og
+prod-gcp) med egen Postgres-database. Kalles fra `aap-saksbehandling` med saksbehandlers OBO-token.
+
+**Dette er ikke behandlingsflyt eller postmottak.** Appen har ingen motor, ingen flyt, ingen steg, ingen
+avklaringsbehov, ingen jobber og ingen `RepositoryRegistry`/`GatewayProvider`. Ikke innfør Kelvin-biblioteker som
+`motor`, `dbconnect` eller `dbmigrering`. Kopierer du mønstre fra de appene, ta bare med selve ideen (grunnlag,
+vurdering, fakes) og tilpass den til den enkle strukturen her.
+
+Detaljert veiledning ligger som skills i `.agents/skills/`:
+
+| Skill | Bruk når |
+|---|---|
+| `ny-vurdering` | Ny grunnlags- eller vurderingstype: migrasjon, domene, repository, service, endepunkt og test |
+| `testing` | Du skal skrive, endre eller kjøre tester |
+| `git-workflow` | Du skal committe, lage branch eller pull request |
+
+## Teknologi
+
+| Område | Valg |
+|---|---|
+| Språk | Kotlin 2.4, JVM 25 |
+| Server | Ktor (Netty) |
+| Database | Postgres i Nais (`gcp.sqlInstances`), HikariCP, rå JDBC |
+| Migrasjoner | Flyway, `app/src/main/resources/db/migration/` |
+| Autentisering | Entra ID via Texas (`authentication(ENTRA_ID)` fra Kelvin `server`) |
+| Tilgangskontroll | aap-tilgang `POST /tilgang/person` (bare Tilgangsmaskinen) |
+| HTTP-klient | Ktor CIO, felles oppsett i `HttpKlient.lag()` |
+| Tester | `kotlin.test`, AssertJ, Ktor `testApplication`, H2 i PostgreSQL-modus |
+
+Versjoner står i `gradle/libs.versions.toml`. Felles Gradle-oppsett ligger i
+`build-logic/src/main/kotlin/aap.conventions.gradle.kts`.
+
+## Struktur
+
+```
+app/src/main/kotlin/no/nav/aap/unntaksvurdering/
+  App.kt                 Oppstart og komposisjonsrot: plugins, auth, ruter
+  AppConfig.kt           Konfigurasjon (DB_JDBC_URL, shutdown-tider)
+  Felles.kt              Metrics, actuator, JSON-mapper, HttpKlient, Personident
+  plugins/StatusPages.kt Feilhåndtering til HTTP-svar
+  database/Database.kt   DataSource, Flyway og transaksjon { }
+  tilgang/               TilgangGateway (aap-tilgang) og medTilgangTilPerson
+  arenaoppslag/          Gateway og rute mot aap-arenaoppslag
+  pdl/                   PdlGateway: alle folkeregisteridenter til en person
+  notat/                 PoC: rute, service og repository for notater
+.nais/                   dev.yaml og prod.yaml, ett komplett manifest per miljø
+.github/workflows/       pr.yml, release.yml (aap-workflows)
+```
+
+Ny funksjonalitet får en egen pakke (`notat/` er malen): `XxxRoutes.kt`, `XxxService.kt`, `XxxRepository.kt`.
+`App.kt` kobler sammen. Det finnes ingen dependency injection; send avhengigheter inn i konstruktøren.
+
+## Kommandoer
+
+```bash
+./gradlew :app:test                                        # alle tester, trenger ikke Docker (~10 s)
+./gradlew :app:test --tests 'no.nav.aap.unntaksvurdering.AppTest'
+./gradlew :app:compileKotlin                               # rask kompileringssjekk
+./gradlew build                                            # bygger også app-all.jar for Dockerfile
+./gradlew :app:runTestApp                                  # lokal app på :8080 med fakes, Postgres via Testcontainers
+docker-compose up -d postgres                              # alternativ: varig Postgres på localhost:5440
+DB_JDBC_URL='jdbc:postgresql://localhost:5440/postgres?user=postgres' ./gradlew :app:runTestApp
+```
+
+`TestApp` (`app/src/test/kotlin/.../TestApp.kt`) bruker alltid fakes for aap-tilgang, PDL og Texas, og skriver ut
+et lokalt token ved oppstart. arenaoppslag er fake med mindre `INTEGRASJON_ARENAOPPSLAG_URL` er satt
+(f.eks. `http://localhost:8087` for arenaoppslag sin TestApp); da brukes den ekte gatewayen, og saksbehandlers
+token sendes videre uendret. Er `DB_JDBC_URL` satt, brukes den databasen; ellers startes Postgres med
+Testcontainers. IntelliJ-konfigurasjonene ligger i `.run/`: `TestApp (med testcontainers)`,
+`TestApp (med docker-compose)` og `TestApp (mot lokal arenaoppslag)`. Docker-compose-varianten starter
+`docker-compose up postgres` først. Alle krever Docker.
+
+## Kjerneregler
+
+- **Lagdeling:** rute → service → repository. Ruter validerer input, sjekker tilgang og mapper til DTO.
+  Servicen åpner transaksjonen. Repositoryet får en `Connection` og kjører SQL, ingenting annet.
+- **Transaksjoner:** bruk `database.transaksjon { con -> ... }`. Den committer når blokken fullfører og ruller
+  tilbake ved exception. Flere repository-kall i samme blokk deler transaksjon. Ikke åpne connections på andre måter.
+- **SQL:** rå JDBC med `PreparedStatement` og `?`-parametere. Aldri bygg SQL med strengkonkatenering av input.
+  Ingen ORM.
+- **Migrasjoner:** én ny fil per endring, `V<n>__beskrivelse.sql`. Endre aldri en migrasjon som er deployet.
+- **Tilgang:** alle `/api`-ruter som gjelder en person, går gjennom `medTilgangTilPerson`. Den validerer
+  personidenten, avviser M2M-token og spør aap-tilgang med saksbehandlers token. Ikke hopp over den, heller ikke for
+  lesing.
+- **Personidentifikator** (fødselsnummer, d-nummer) skal aldri stå i URL. Bruk `POST` med identen i JSON-body.
+- **Identer kan endre seg.** En person kan bytte fødselsnummer (f.eks. fra d-nummer). Derfor:
+  - Lagring: bruk identen saksbehandler oppga.
+  - Oppslag i egen database: hent alle identer med `PdlGateway.hentAlleIdenter` og søk med alle
+    (`WHERE personident = ANY (?)`). Kall PDL før transaksjonen åpnes.
+  - Kall til andre tjenester: tar endepunktet én ident, send den oppgitte. Tar det en liste, send alle.
+  - Tilgangssjekk mot aap-tilgang gjøres med den oppgitte identen.
+- **Logging:** aldri logg fødselsnummer, navn, token eller request-body. `Personident.toString()` er maskert med vilje.
+- **Domeneobjekter returneres ikke direkte.** Map til en DTO i rutefilen.
+- **Utgående kall:** lag en gateway med et grensesnitt (`XxxGateway`) og en impl (`XxxGatewayImpl`). Bruk
+  `AzureOBOTokenProvider` når saksbehandler er kjent, `AzureM2MTokenProvider` bare for kall uten bruker. Unntak: PDL
+  kalles med M2M, fordi OBO mot PDL krever egne AD-roller og tilgangen allerede er sjekket. Legg URL og
+  scope i både `.nais/dev.yaml` og `.nais/prod.yaml` som `INTEGRASJON_XXX_URL`/`INTEGRASJON_XXX_SCOPE`, og les dem med `requiredConfigForKey`.
+  Husk `accessPolicy.outbound` her og inbound-regel i appen du kaller.
+
+## Språk og navngiving
+
+- Norsk bokmål i identifikatorer, kommentarer, loggmeldinger og testnavn. Bruk æ, ø og å, ikke `ae`/`oe`/`aa`.
+- Skriv kommentarer bare når koden ikke forklarer seg selv, og forklar *hvorfor*.
+- Kotlin official style, 4 mellomrom, ingen star imports.
+
+## Etter kodeendringer
+
+Kjør `./gradlew :app:test` og rett alle feil før du sier at oppgaven er ferdig. Gjelder også små endringer.
+
+Vi vil bare ha tester som gir verdi over tid: de skal sikre mot regresjonsfeil eller dokumentere oppførselen til
+koden for andre utviklere. Tester som bare var nyttige under utviklingen, kan slettes når koden er ferdig. Se
+skillen `testing`.
+
+## Git
+
+Strenge regler, detaljer i skillen `git-workflow`:
+
+- Aldri commit uten at brukeren har godkjent både endringene og commit-meldingen.
+- Aldri push. Aldri commit på `main`.
+- Ikke lag pull requests; foreslå tittel og beskrivelse.
+
+## Ikke gjør dette
+
+- Ikke legg til motor, flyt, steg, avklaringsbehov, jobber eller Kafka uten at brukeren ber om det.
+- Ikke legg agentfiler i `.claude/`, `.opencode/`, `.pi/` eller `.github/copilot-instructions.md`.
+  Alt ligger i `AGENTS.md` og `.agents/`.
+- Ikke kall eksterne tjenester med M2M-token når du har saksbehandlers token tilgjengelig.

@@ -1,0 +1,14 @@
+services:
+  postgres:
+    container_name: unntaksvurdering-postgres
+    image: postgres:17
+    restart: unless-stopped
+    ports:
+      - '5440:5432'
+    environment:
+      - POSTGRES_HOST_AUTH_METHOD=trust
+    volumes:
+      - unntaksvurdering-data:/var/lib/postgresql/data
+
+volumes:
+  unntaksvurdering-data:

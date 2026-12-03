@@ -1,0 +1,41 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  gradle:
+    permissions:
+      contents: write
+      actions: read
+      checks: write
+      id-token: write
+    uses: navikt/aap-workflows/.github/workflows/gradle-build.yml@main
+    secrets: inherit
+
+  dev:
+    permissions:
+      contents: read
+      id-token: write
+    needs: gradle
+    uses: navikt/aap-workflows/.github/workflows/deploy.yml@main
+    concurrency: dev-deploy
+    secrets: inherit
+    with:
+      cluster: dev-gcp
+      manifest: .nais/dev.yaml
+
+  prod:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    needs: dev
+    uses: navikt/aap-workflows/.github/workflows/deploy.yml@main
+    concurrency: prod-deploy
+    secrets: inherit
+    with:
+      cluster: prod-gcp
+      manifest: .nais/prod.yaml

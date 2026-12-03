@@ -1,0 +1,104 @@
+package no.nav.aap.unntaksvurdering
+
+import com.zaxxer.hikari.HikariDataSource
+import io.ktor.client.HttpClient
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.serialization.jackson.JacksonConverter
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopped
+import io.ktor.server.application.install
+import io.ktor.server.auth.authenticate
+import io.ktor.server.engine.connector
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.metrics.micrometer.MicrometerMetrics
+import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.callid.CallId
+import io.ktor.server.plugins.callid.callIdMdc
+import io.ktor.server.plugins.calllogging.CallLogging
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.path
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import no.nav.aap.komponenter.server.auth.IdentityProvider
+import no.nav.aap.komponenter.server.authentication
+import no.nav.aap.unntaksvurdering.Metrics.prometheus
+import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
+import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
+import no.nav.aap.unntaksvurdering.arenaoppslag.arenaRoutes
+import no.nav.aap.unntaksvurdering.database.Database
+import no.nav.aap.unntaksvurdering.notat.NotatService
+import no.nav.aap.unntaksvurdering.notat.notatRoutes
+import no.nav.aap.unntaksvurdering.pdl.PdlGateway
+import no.nav.aap.unntaksvurdering.pdl.PdlGatewayImpl
+import no.nav.aap.unntaksvurdering.plugins.statusPages
+import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
+import no.nav.aap.unntaksvurdering.tilgang.TilgangGatewayImpl
+import org.slf4j.LoggerFactory
+import java.util.UUID
+import javax.sql.DataSource
+
+private val logger = LoggerFactory.getLogger("App")
+
+fun main() {
+    Thread.currentThread().setUncaughtExceptionHandler { _, e -> logger.error("Uhåndtert feil", e) }
+    embeddedServer(Netty, configure = {
+        shutdownGracePeriod = AppConfig.shutdownGracePeriod.inWholeMilliseconds
+        shutdownTimeout = AppConfig.shutdownTimeout.inWholeMilliseconds
+        connector { port = 8080 }
+    }, module = {
+        server(
+            dataSource = Database.opprettDataSource(DbConfig.fraMiljø()),
+            arenaoppslagGateway = ArenaoppslagGatewayImpl(),
+            tilgangGateway = TilgangGatewayImpl(),
+            pdlGateway = PdlGatewayImpl(),
+        )
+    }).start(wait = true)
+}
+
+fun Application.server(
+    dataSource: DataSource,
+    arenaoppslagGateway: ArenaoppslagGateway,
+    tilgangGateway: TilgangGateway,
+    pdlGateway: PdlGateway,
+    texasHttpClient: HttpClient? = null,
+) {
+    Database.migrer(dataSource)
+    val database = Database(dataSource)
+
+    statusPages()
+    install(MicrometerMetrics) { registry = prometheus }
+    install(ContentNegotiation) {
+        register(ContentType.Application.Json, JacksonConverter(DefaultJsonMapper.objectMapper(), true))
+    }
+    install(CallId) {
+        retrieveFromHeader(HttpHeaders.XCorrelationId)
+        generate { UUID.randomUUID().toString() }
+    }
+    install(CallLogging) {
+        callIdMdc(MdcKeys.CallId)
+        disableDefaultColors()
+        filter { call -> !call.request.path().startsWith("/actuator") }
+    }
+
+    authentication(listOf(IdentityProvider.ENTRA_ID), texasHttpClient)
+
+    val notatService = NotatService(database, pdlGateway)
+
+    routing {
+        actuator()
+        authenticate(IdentityProvider.ENTRA_ID.value) {
+            route("/api") {
+                arenaRoutes(arenaoppslagGateway, tilgangGateway)
+                notatRoutes(notatService, tilgangGateway)
+            }
+        }
+    }
+
+    monitor.subscribe(ApplicationStopped) {
+        (dataSource as? HikariDataSource)?.close()
+        arenaoppslagGateway.close()
+        tilgangGateway.close()
+        pdlGateway.close()
+    }
+}

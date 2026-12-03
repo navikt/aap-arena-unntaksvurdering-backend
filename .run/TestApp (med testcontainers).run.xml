@@ -1,0 +1,14 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="TestApp (med testcontainers)" type="JetRunConfigurationType">
+    <envs>
+      <env name="NAIS_CLUSTER_NAME" value="LOCAL" />
+    </envs>
+    <option name="MAIN_CLASS_NAME" value="no.nav.aap.unntaksvurdering.TestAppKt" />
+    <module name="unntaksvurdering.app.test" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="PASS_PARENT_ENVS" value="true" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

@@ -1,0 +1,15 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="TestApp (mot lokal arenaoppslag)" type="JetRunConfigurationType">
+    <envs>
+      <env name="NAIS_CLUSTER_NAME" value="LOCAL" />
+      <env name="INTEGRASJON_ARENAOPPSLAG_URL" value="http://localhost:8087" />
+    </envs>
+    <option name="MAIN_CLASS_NAME" value="no.nav.aap.unntaksvurdering.TestAppKt" />
+    <module name="unntaksvurdering.app.test" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="PASS_PARENT_ENVS" value="true" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>
