@@ -57,5 +57,14 @@ kotlin {
 val toolchainLauncher = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(25))
 }
-tasks.withType<Test>().configureEach { javaLauncher.set(toolchainLauncher) }
-tasks.withType<JavaExec>().configureEach { javaLauncher.set(toolchainLauncher) }
+// Netty laster native biblioteker. Fra JDK 24 krever det eksplisitt tillatelse, ellers kommer advarsler
+// (og i en senere JDK blir det blokkert). Samme flagg står i Dockerfile.
+val nativeAccess = "--enable-native-access=ALL-UNNAMED"
+tasks.withType<Test>().configureEach {
+    javaLauncher.set(toolchainLauncher)
+    jvmArgs(nativeAccess)
+}
+tasks.withType<JavaExec>().configureEach {
+    javaLauncher.set(toolchainLauncher)
+    jvmArgs(nativeAccess)
+}

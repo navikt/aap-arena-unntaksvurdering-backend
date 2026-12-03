@@ -42,6 +42,15 @@ Hentet fra postmottak og behandlingsflyt, tilpasset en app uten motor og flyt:
   11-sifrede nummer, aldri ekte.
 - **PDL:** fake `PdlGateway` som returnerer flere identer for ett fødselsnummer. Bruk den til å teste at data
   lagret på et tidligere nummer blir funnet. `PdlGatewayTest` viser kontrakttest med `MockEngine`.
+- **Roller:** fake `TilgangGateway.hentRoller` styrer hvem som har `Rolle.SAKSBEHANDLER_OPPFOLGING` (veileder) og
+  `Rolle.BESLUTTER`. Gi rollen til flere
+  NAV-identer når du tester fire øyne, så du skiller «mangler rolle» fra «vurderte selv».
+- **Trigger (M2M):** `m2mToken(azpName)` i `AppTest`. Sett `System.setProperty("TILLATTE_TRIGGERE", ...)` i
+  `@BeforeTest`.
+- **Arenasaker:** fake `ArenaoppslagGateway.hentPersonidentForSak` styrer hvilken person som hører til hvilket
+  saksnummer, og hvilke saker som ikke finnes i Arena.
+- **Database i testen:** `testApp` gir `DataSource` som andre parameter. Bruk den til å telle rader når du tester
+  at vurderinger ikke slettes.
 
 ## Ny gateway: kontrakttest
 

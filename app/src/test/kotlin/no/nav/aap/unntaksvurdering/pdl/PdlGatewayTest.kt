@@ -60,6 +60,18 @@ class PdlGatewayTest {
     }
 
     @Test
+    fun `henter gjeldende navn, og null når PDL ikke kjenner personen`() = runBlocking<Unit> {
+        val oppgitt = Personident.fraString("44444444441")!!
+        val medNavn = """
+            {"data":{"hentPerson":{"navn":[{"fornavn":"Kari","mellomnavn":null,"etternavn":"Nordmann"}]}}}
+        """.trimIndent()
+        assertThat(gateway(medNavn).hentNavn(oppgitt)?.fulltNavn).isEqualTo("Kari Nordmann")
+
+        val ukjent = """{"data":{"hentPerson":null},"errors":[{"message":"Fant ikke person","extensions":{"code":"not_found"}}]}"""
+        assertThat(gateway(ukjent).hentNavn(Personident.fraString("55555555551")!!)).isNull()
+    }
+
+    @Test
     fun `returnerer oppgitt ident når PDL ikke kjenner personen`() = runBlocking<Unit> {
         val oppgitt = Personident.fraString("33333333331")!!
         val svar = """{"data":{"hentIdenter":null},"errors":[{"message":"Fant ikke person","extensions":{"code":"not_found"}}]}"""

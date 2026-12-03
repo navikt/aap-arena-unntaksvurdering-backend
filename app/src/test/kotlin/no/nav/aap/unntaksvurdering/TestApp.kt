@@ -1,5 +1,6 @@
 package no.nav.aap.unntaksvurdering
 
+import com.auth0.jwt.JWT
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.crypto.MACSigner
@@ -17,14 +18,35 @@ import io.ktor.server.netty.Netty
 import no.nav.aap.arenaoppslag.kontrakt.apiv1.HarHistorikkResponse
 import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.OidcToken
 import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.TokenProvider
+import no.nav.aap.tilgang.Rolle
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.database.Database
+import no.nav.aap.unntaksvurdering.pdl.Navn
 import no.nav.aap.unntaksvurdering.pdl.PdlGateway
+import no.nav.aap.unntaksvurdering.plugins.svarFeil
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
+import no.nav.aap.unntaksvurdering.vurdering1112.Arenasaksnummer
 import org.testcontainers.postgresql.PostgreSQLContainer
+import io.ktor.server.application.Application
+import io.ktor.server.response.respond
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.runBlocking
+import no.nav.aap.unntaksvurdering.vilkar.BegrunnelseTilBrev
+import no.nav.aap.unntaksvurdering.vilkar.VilkarVurdering
+import no.nav.aap.unntaksvurdering.vurdering1112.OpprettResultat
+import no.nav.aap.unntaksvurdering.vurdering1112.Sporing
+import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112
+import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Service
+import java.time.LocalDateTime
 import java.util.Date
 import kotlin.time.Duration.Companion.hours
+
+private const val LOKAL_TRIGGER = "local:aap:trigger"
+private const val TESTSAK_ÅPEN = "2024-101"
+private const val TESTSAK_TIL_BESLUTNING = "2024-102"
+private const val TESTSAK_SENDT_TILBAKE = "2024-103"
 
 /**
  * Kjører appen lokalt med fakes for aap-tilgang, PDL og Texas. arenaoppslag er fake med mindre
@@ -38,23 +60,82 @@ import kotlin.time.Duration.Companion.hours
  */
 fun main() {
     val jdbcUrl = System.getenv("DB_JDBC_URL")?.takeIf { it.isNotBlank() } ?: startPostgresMedTestcontainers()
-    println("----\nDATABASE: $jdbcUrl\n----")
 
     System.setProperty("nais.token.introspection.endpoint", "http://texas.local/introspect")
+    System.setProperty("TILLATTE_TRIGGERE", LOKAL_TRIGGER)
 
-    println("----\nTOKEN (gyldig i 8 timer, NAVident=Z999999):\n${lagLokaltToken()}\n----")
-    println("Fødselsnummer ${LokaleFakes.FNR_UTEN_TILGANG} gir 403. Fødselsnummer ${LokaleFakes.FNR_MED_TIDLIGERE_IDENT} har " +
-        "tidligere ident ${LokaleFakes.TIDLIGERE_IDENT}.")
+    val dataSource = Database.opprettDataSource(DbConfig(jdbcUrl))
+    val arenaoppslagGateway = arenaoppslagGateway()
 
-    embeddedServer(Netty, port = 8080) {
+    // Egen service mot samme database, bare for testsakene og dev-endepunktet
+    Database.migrer(dataSource)
+    val vurdering1112Service = Vurdering1112Service(Database(dataSource), arenaoppslagGateway)
+    runBlocking { opprettTestsaker(vurdering1112Service) }
+
+    embeddedServer(Netty, port = 8089) {
         server(
-            dataSource = Database.opprettDataSource(DbConfig(jdbcUrl)),
-            arenaoppslagGateway = arenaoppslagGateway(),
+            dataSource = dataSource,
+            arenaoppslagGateway = arenaoppslagGateway,
             tilgangGateway = LokaleFakes.tilgang,
             pdlGateway = LokaleFakes.pdl,
             texasHttpClient = LokaleFakes.texas,
         )
+        devRoutes(vurdering1112Service)
     }.start(wait = true)
+}
+
+/**
+ * Bare i TestApp: oppretter en 11-12-vurdering uten token, som triggeren ellers gjør med M2M-token.
+ * Eksempel: `curl -XPOST localhost:8089/dev/11-12/2024-200/opprett`
+ */
+private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service) {
+    routing {
+        post("/dev/11-12/{saksnummer}/opprett") {
+            val saksnummer = Arenasaksnummer.fraString(call.parameters["saksnummer"])
+                ?: return@post call.svarFeil(HttpStatusCode.BadRequest, "Saksnummer må ha formatet år-løpenummer")
+            when (val resultat = vurdering1112Service.opprett(saksnummer)) {
+                is OpprettResultat.Opprettet -> call.respond(HttpStatusCode.Created, resultat.vurdering1112.tilDevDto())
+                is OpprettResultat.FantesFraFør -> call.respond(HttpStatusCode.OK, resultat.vurdering1112.tilDevDto())
+                OpprettResultat.SakFinnesIkkeIArena -> call.svarFeil(HttpStatusCode.NotFound, "Fant ikke saken i Arena")
+            }
+        }
+    }
+}
+
+private data class DevSakDto(val arenasaksnummer: String, val status: String)
+
+private fun Vurdering1112.tilDevDto() = DevSakDto(arenasaksnummer.verdi, status.name)
+
+/**
+ * Tre saker i ulike tilstander. Lages bare når de ikke finnes fra før, så det går fint med varig database
+ * fra docker-compose.
+ */
+private suspend fun opprettTestsaker(service: Vurdering1112Service) {
+    val veileder = "Z999999"
+    val beslutter = "Z888888"
+    val vilkår = { VilkarVurdering(
+        vilkårsvurdering = "Testvurdering fra TestApp",
+        erIArbeid = false,
+        erNærVedÅØkeArbeidsevnen = null,
+        erNærVedÅKommeIArbeid = true,
+        deltarPåOpplæringstiltak = false,
+        opplæringstiltakSluttdato = null,
+        begrunnelseTilBrev = BegrunnelseTilBrev.NÆR_Å_SKAFFE_ARBEID,
+        brevtekst = "Brevtekst fra TestApp",
+        sporing = Sporing(veileder, LocalDateTime.now()),
+    ) }
+
+    suspend fun opprett(saksnummer: String, oppsett: suspend (Vurdering1112) -> Unit = {}) {
+        val resultat = service.opprett(requireNotNull(Arenasaksnummer.fraString(saksnummer)))
+        if (resultat is OpprettResultat.Opprettet) oppsett(resultat.vurdering1112)
+    }
+
+    opprett(TESTSAK_ÅPEN)
+    opprett(TESTSAK_TIL_BESLUTNING) { service.lagreVilkår(it, vilkår()) }
+    opprett(TESTSAK_SENDT_TILBAKE) {
+        service.lagreVilkår(it, vilkår())
+        service.sendTilbake(it, beslutter, "Mangler kilder i vilkårsvurderingen")
+    }
 }
 
 /**
@@ -64,19 +145,20 @@ fun main() {
 private fun arenaoppslagGateway(): ArenaoppslagGateway {
     val url = System.getenv("INTEGRASJON_ARENAOPPSLAG_URL")?.takeIf { it.isNotBlank() }
     if (url == null) {
-        println("ARENAOPPSLAG: fake")
         return LokaleFakes.arenaoppslag
     }
-    println("ARENAOPPSLAG: $url")
     if (System.getenv("INTEGRASJON_ARENAOPPSLAG_SCOPE").isNullOrBlank()) {
         System.setProperty("INTEGRASJON_ARENAOPPSLAG_SCOPE", "api://local.aap.arenaoppslag/.default")
     }
-    // Lokalt finnes ingen Texas å veksle token hos. arenaoppslag sin TestApp godtar alle token,
-    // så vi sender saksbehandlers token videre uendret.
+    // Lokalt finnes ingen Texas å veksle token hos. arenaoppslag sin TestApp godtar alle token, så vi sender
+    // saksbehandlers token videre uendret, og lager et lokalt M2M-token når det ikke finnes noen saksbehandler.
     val videresendToken = object : TokenProvider {
         override fun getToken(scope: String?, currentToken: OidcToken?) = currentToken
     }
-    return ArenaoppslagGatewayImpl(tokenProvider = videresendToken)
+    val lokaltM2mToken = object : TokenProvider {
+        override fun getToken(scope: String?, currentToken: OidcToken?) = OidcToken(m2mToken())
+    }
+    return ArenaoppslagGatewayImpl(tokenProvider = videresendToken, m2mTokenProvider = lokaltM2mToken)
 }
 
 private fun startPostgresMedTestcontainers(): String {
@@ -84,22 +166,38 @@ private fun startPostgresMedTestcontainers(): String {
     return "${postgres.jdbcUrl}&user=${postgres.username}&password=${postgres.password}"
 }
 
-private fun lagLokaltToken(): String {
-    val claims = JWTClaimsSet.Builder()
-        .subject("lokal-saksbehandler")
-        .claim("oid", "lokal-oid")
-        .claim("NAVident", "Z999999")
-        .expirationTime(Date(System.currentTimeMillis() + 8.hours.inWholeMilliseconds))
-        .build()
-    return SignedJWT(JWSHeader(JWSAlgorithm.HS256), claims)
-        .apply { sign(MACSigner(ByteArray(32))) }
-        .serialize()
-}
+private fun saksbehandlerToken(navIdent: String) = lokaltToken(
+    JWTClaimsSet.Builder().subject("lokal-$navIdent").claim("oid", "lokal-oid-$navIdent").claim("NAVident", navIdent)
+)
+
+// M2M-token: sub og oid er like, og idtyp er "app"
+private fun m2mToken() = lokaltToken(
+    JWTClaimsSet.Builder().subject("lokal-app").claim("oid", "lokal-app").claim("idtyp", "app")
+        .claim("azp_name", LOKAL_TRIGGER)
+)
+
+private fun lokaltToken(claims: JWTClaimsSet.Builder): String =
+    SignedJWT(
+        JWSHeader(JWSAlgorithm.HS256),
+        claims.expirationTime(Date(System.currentTimeMillis() + 8.hours.inWholeMilliseconds)).build(),
+    ).apply { sign(MACSigner(ByteArray(32))) }.serialize()
 
 private object LokaleFakes {
+    // Gruppenavnene aap-saksbehandling bruker i lokale token (RollerLocal i lib/utils/lokaleBrukere.ts)
+    val LOKALE_GRUPPER = mapOf(
+        "beslutter-rolle" to Rolle.BESLUTTER,
+        "veileder-rolle" to Rolle.SAKSBEHANDLER_OPPFOLGING,
+        "saksbehandler-rolle" to Rolle.SAKSBEHANDLER_NASJONAL,
+        "kvalitetssikrer-rolle" to Rolle.KVALITETSSIKRER,
+        "les-rolle" to Rolle.LES,
+        "drift-rolle" to Rolle.DRIFT,
+        "produksjonsstyring-rolle" to Rolle.PRODUKSJONSSTYRING,
+    )
+
+    const val FNR_MED_TILGANG = "12345678901"
     const val FNR_UTEN_TILGANG = "10987654321"
-    const val FNR_MED_TIDLIGERE_IDENT = "12345678901"
-    const val TIDLIGERE_IDENT = "11111111111"
+    const val SAK_UTEN_TILGANG = "2024-2"
+    const val SAK_SOM_IKKE_FINNES = "2024-404"
 
     // Texas sier at alle token er gyldige; signaturen sjekkes ikke lokalt
     val texas = HttpClient(MockEngine {
@@ -110,22 +208,39 @@ private object LokaleFakes {
         override suspend fun harTilgangTilPerson(personident: Personident, token: OidcToken) =
             personident.verdi != FNR_UTEN_TILGANG
 
+        /**
+         * Rollene følger `groups` i tokenet når det finnes. aap-saksbehandling lager lokale token med gruppenavn som
+         * `beslutter-rolle` og `veileder-rolle` (se `lokaleBrukere.ts`), så «Bytt bruker» i saksbehandling gir
+         * riktig rolle her. Tokenene TestApp skriver ut, har ingen grupper og får rolle ut fra NAV-identen.
+         */
+        override suspend fun hentRoller(token: OidcToken): Set<Rolle> {
+            val grupper = JWT.decode(token.token()).getClaim("groups").asList(String::class.java).orEmpty()
+            if (grupper.isNotEmpty()) return grupper.mapNotNull { LOKALE_GRUPPER[it] }.toSet()
+
+            return when (token.navIdent()) {
+                "Z888888" -> setOf(Rolle.BESLUTTER)
+                else -> setOf(Rolle.SAKSBEHANDLER_OPPFOLGING)
+            }
+        }
+
         override fun close() {}
     }
 
     val pdl = object : PdlGateway {
-        override suspend fun hentAlleIdenter(personident: Personident) =
-            if (personident.verdi == FNR_MED_TIDLIGERE_IDENT) {
-                listOf(personident, Personident.fraString(TIDLIGERE_IDENT)!!)
-            } else {
-                listOf(personident)
-            }
-
+        override suspend fun hentAlleIdenter(personident: Personident) = listOf(personident)
+        override suspend fun hentNavn(personident: Personident) = Navn("Lokal", "Test", "Testesen")
         override fun close() {}
     }
 
     val arenaoppslag = object : ArenaoppslagGateway {
         override suspend fun harHistorikk(personident: Personident, token: OidcToken) = HarHistorikkResponse.ja
+
+        override suspend fun hentPersonidentForSak(arenasaksnummer: Arenasaksnummer) = when (arenasaksnummer.verdi) {
+            SAK_SOM_IKKE_FINNES -> null
+            SAK_UTEN_TILGANG -> Personident.fraString(FNR_UTEN_TILGANG)
+            else -> Personident.fraString(FNR_MED_TILGANG)
+        }
+
         override fun close() {}
     }
 }

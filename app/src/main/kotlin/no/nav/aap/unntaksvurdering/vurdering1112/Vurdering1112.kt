@@ -1,0 +1,75 @@
+package no.nav.aap.unntaksvurdering.vurdering1112
+
+import no.nav.aap.unntaksvurdering.Personident
+import java.time.LocalDateTime
+
+/**
+ * Arenasaksnummer på formatet `år-løpenummer`, f.eks. `2024-123`.
+ */
+@JvmInline
+value class Arenasaksnummer private constructor(val verdi: String) {
+    override fun toString() = verdi
+
+    companion object {
+        private val format = Regex("""^\d{4}-\d{1,9}$""")
+
+        fun fraString(verdi: String?): Arenasaksnummer? =
+            verdi?.takeIf { format.matches(it) }?.let(::Arenasaksnummer)
+    }
+}
+
+/**
+ * Tilstanden til en 11-12-vurdering.
+ *
+ * ```
+ * ÅPEN ──(vilkår lagret)──> TIL_BESLUTNING ──(godkjent)──> BESLUTTET
+ *                              │      ▲
+ *                 (sendt tilbake)     (nytt vilkår lagret)
+ *                              ▼      │
+ *                            SENDT_TILBAKE
+ * ```
+ */
+enum class Vurdering1112Status {
+    /** Hos veileder. Vurderingene kan endres. */
+    ÅPEN,
+
+    /** Hos beslutter. Vurderingene er låst. */
+    TIL_BESLUTNING,
+
+    /** Beslutter har sendt tilbake med kommentar. Veileder må lagre ny vilkårsvurdering. */
+    SENDT_TILBAKE,
+
+    /** Godkjent av beslutter. Vurderingene er låst. */
+    BESLUTTET;
+
+    val kanVurderes: Boolean get() = this == ÅPEN || this == SENDT_TILBAKE
+    val kanBesluttes: Boolean get() = this == TIL_BESLUTNING
+}
+
+/**
+ * Saken vi jobber på. Tilsvarer en behandling i behandlingsflyt: grunnlagene henger på denne.
+ */
+data class Vurdering1112(
+    val id: Long,
+    val arenasaksnummer: Arenasaksnummer,
+    val personident: Personident,
+    val status: Vurdering1112Status,
+    val opprettetTid: LocalDateTime,
+)
+
+/**
+ * Hvem som har gjort en vurdering. Automatiske vurderinger lagres med [KELVIN].
+ */
+object VurdertAv {
+    const val KELVIN = "Kelvin"
+}
+
+/**
+ * Felles for alle vurderinger: hvem som vurderte, når, og om den er besluttet.
+ */
+data class Sporing(
+    val vurdertAv: String,
+    val opprettetTid: LocalDateTime,
+    val besluttetAv: String? = null,
+    val besluttetTid: LocalDateTime? = null,
+)

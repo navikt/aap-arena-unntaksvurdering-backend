@@ -1,0 +1,291 @@
+package no.nav.aap.unntaksvurdering.vurdering1112
+
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingContext
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import no.nav.aap.komponenter.server.auth.bruker
+import no.nav.aap.komponenter.server.auth.token
+import no.nav.aap.tilgang.Rolle
+import no.nav.aap.unntaksvurdering.pdl.PdlGateway
+import no.nav.aap.unntaksvurdering.plugins.svarFeil
+import no.nav.aap.unntaksvurdering.relevans.Relevans1112
+import no.nav.aap.unntaksvurdering.relevans.RelevansVurdering
+import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
+import no.nav.aap.unntaksvurdering.tilgang.medTilgangForTrigger
+import no.nav.aap.unntaksvurdering.tilgang.medTilgangTilSak
+import no.nav.aap.unntaksvurdering.vilkar.BegrunnelseTilBrev
+import no.nav.aap.unntaksvurdering.vilkar.VilkarVurdering
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+private const val MAKS_TEKSTLENGDE = 10_000
+
+data class Vurdering1112Dto(
+    val arenasaksnummer: String,
+    val status: Vurdering1112Status,
+    val opprettetTid: LocalDateTime,
+    /** Personen saken gjelder. Bare satt for saksbehandlere som har tilgang til personen. */
+    val person: PersonDto?,
+    /** Hva innlogget bruker kan gjøre nå. `false` på begge betyr skrivebeskyttet visning. */
+    val handlinger: HandlingerDto?,
+    /** Satt når beslutter har sendt saken tilbake. */
+    val tilbakesending: TilbakesendingDto?,
+)
+
+/** `navn` er `null` når PDL ikke kjenner personen (f.eks. syntetiske personer i dev). */
+data class PersonDto(val fødselsnummer: String, val navn: String?)
+
+data class HandlingerDto(val kanVurdere: Boolean, val kanBeslutte: Boolean)
+data class TilbakesendingDto(val kommentar: String?, val sendtAv: String, val tidspunkt: LocalDateTime)
+
+data class BesluttRequest(val utfall: Beslutningsutfall, val kommentar: String?) {
+    fun erGyldig(): Boolean = when (utfall) {
+        Beslutningsutfall.GODKJENT -> (kommentar?.length ?: 0) <= MAKS_TEKSTLENGDE
+        // Veileder må vite hva som skal rettes
+        Beslutningsutfall.SENDT_TILBAKE -> !kommentar.isNullOrBlank() && kommentar.length <= MAKS_TEKSTLENGDE
+    }
+}
+
+data class KonfliktResponse(val melding: String, val status: Vurdering1112Status)
+
+data class SporingDto(
+    val vurdertAv: String,
+    val vurdertTid: LocalDateTime,
+    val besluttetAv: String?,
+    val besluttetTid: LocalDateTime?,
+)
+
+data class RelevansVurderingDto(val relevans: Relevans1112, val begrunnelse: String?, val sporing: SporingDto)
+data class RelevansGrunnlagDto(val vurdering: RelevansVurderingDto?)
+data class LagreRelevansRequest(val relevans: Relevans1112, val begrunnelse: String?)
+
+data class VilkarVurderingDto(
+    val vilkårsvurdering: String,
+    val erIArbeid: Boolean,
+    val erNærVedÅØkeArbeidsevnen: Boolean?,
+    val erNærVedÅKommeIArbeid: Boolean?,
+    val deltarPåOpplæringstiltak: Boolean,
+    val opplæringstiltakSluttdato: LocalDate?,
+    val begrunnelseTilBrev: BegrunnelseTilBrev,
+    val brevtekst: String,
+    val sporing: SporingDto,
+)
+
+data class VilkarGrunnlagDto(val vurdering: VilkarVurderingDto?)
+
+data class LagreVilkarRequest(
+    val vilkårsvurdering: String,
+    val erIArbeid: Boolean,
+    val erNærVedÅØkeArbeidsevnen: Boolean?,
+    val erNærVedÅKommeIArbeid: Boolean?,
+    val deltarPåOpplæringstiltak: Boolean,
+    val opplæringstiltakSluttdato: LocalDate?,
+    val begrunnelseTilBrev: BegrunnelseTilBrev,
+    val brevtekst: String,
+) {
+    /**
+     * Første regel som brytes, eller `null` når requesten er gyldig. Spørsmålene om arbeidsevne og om å komme i
+     * arbeid vises bare for hvert sitt svar på «Er brukeren i arbeid?», så det andre skal være tomt.
+     */
+    fun valideringsfeil(): String? = when {
+        vilkårsvurdering.isBlank() || vilkårsvurdering.length > MAKS_TEKSTLENGDE ->
+            "Vilkårsvurdering må fylles ut og kan ikke være lengre enn $MAKS_TEKSTLENGDE tegn"
+        brevtekst.isBlank() || brevtekst.length > MAKS_TEKSTLENGDE ->
+            "Brevtekst må fylles ut og kan ikke være lengre enn $MAKS_TEKSTLENGDE tegn"
+        erIArbeid && erNærVedÅØkeArbeidsevnen == null ->
+            "erNærVedÅØkeArbeidsevnen må besvares når brukeren er i arbeid"
+        erIArbeid && erNærVedÅKommeIArbeid != null ->
+            "erNærVedÅKommeIArbeid skal ikke besvares når brukeren er i arbeid"
+        !erIArbeid && erNærVedÅKommeIArbeid == null ->
+            "erNærVedÅKommeIArbeid må besvares når brukeren ikke er i arbeid"
+        !erIArbeid && erNærVedÅØkeArbeidsevnen != null ->
+            "erNærVedÅØkeArbeidsevnen skal ikke besvares når brukeren ikke er i arbeid"
+        deltarPåOpplæringstiltak && opplæringstiltakSluttdato == null ->
+            "opplæringstiltakSluttdato må oppgis når brukeren deltar på opplæringstiltak"
+        !deltarPåOpplæringstiltak && opplæringstiltakSluttdato != null ->
+            "opplæringstiltakSluttdato skal ikke oppgis når brukeren ikke deltar på opplæringstiltak"
+        else -> null
+    }
+}
+
+fun Route.vurdering1112Routes(
+    vurdering1112Service: Vurdering1112Service,
+    tilgangGateway: TilgangGateway,
+    pdlGateway: PdlGateway,
+    tillatteTriggere: Set<String>,
+) {
+    route("/11-12/{saksnummer}") {
+        post("/opprett") {
+            medTilgangForTrigger(tillatteTriggere) {
+                val saksnummer = Arenasaksnummer.fraString(call.parameters["saksnummer"])
+                    ?: return@medTilgangForTrigger call.svarFeil(HttpStatusCode.BadRequest, UGYLDIG_SAKSNUMMER)
+                when (val resultat = vurdering1112Service.opprett(saksnummer)) {
+                    is OpprettResultat.Opprettet ->
+                        call.respond(HttpStatusCode.Created, resultat.vurdering1112.tilDto())
+                    is OpprettResultat.FantesFraFør -> call.respond(HttpStatusCode.OK, resultat.vurdering1112.tilDto())
+                    OpprettResultat.SakFinnesIkkeIArena ->
+                        call.svarFeil(HttpStatusCode.NotFound, "Fant ikke saken i Arena")
+                }
+            }
+        }
+
+        get {
+            medTilgangTilSak(call.parameters["saksnummer"], vurdering1112Service, tilgangGateway) { vurdering1112 ->
+                svarMedSak(vurdering1112, vurdering1112Service, tilgangGateway, pdlGateway)
+            }
+        }
+
+        get("/relevans") {
+            medTilgangTilSak(call.parameters["saksnummer"], vurdering1112Service, tilgangGateway) { vurdering1112 ->
+                call.respond(RelevansGrunnlagDto(vurdering1112Service.hentRelevans(vurdering1112)?.tilDto()))
+            }
+        }
+
+        post("/relevans") {
+            val request = call.receive<LagreRelevansRequest>()
+            if ((request.begrunnelse?.length ?: 0) > MAKS_TEKSTLENGDE) {
+                return@post call.svarFeil(HttpStatusCode.BadRequest, "Begrunnelsen er for lang")
+            }
+            medTilgangTilSak(call.parameters["saksnummer"], vurdering1112Service, tilgangGateway) { vurdering1112 ->
+                val vurdering = RelevansVurdering(
+                    relevans = request.relevans,
+                    begrunnelse = request.begrunnelse?.takeIf { it.isNotBlank() },
+                    sporing = Sporing(vurdertAv = call.bruker().ident, opprettetTid = LocalDateTime.now()),
+                )
+                if (!harVeilederrolle(tilgangGateway)) {
+                    return@medTilgangTilSak call.svarFeil(HttpStatusCode.Forbidden, MANGLER_VEILEDERROLLE)
+                }
+                svarPåLagring(vurdering1112Service.lagreRelevans(vurdering1112, vurdering)) {
+                    RelevansGrunnlagDto(vurdering1112Service.hentRelevans(vurdering1112)?.tilDto())
+                }
+            }
+        }
+
+        get("/vilkar") {
+            medTilgangTilSak(call.parameters["saksnummer"], vurdering1112Service, tilgangGateway) { vurdering1112 ->
+                call.respond(VilkarGrunnlagDto(vurdering1112Service.hentVilkår(vurdering1112)?.tilDto()))
+            }
+        }
+
+        post("/vilkar") {
+            val request = call.receive<LagreVilkarRequest>()
+            request.valideringsfeil()?.let { return@post call.svarFeil(HttpStatusCode.BadRequest, it) }
+            medTilgangTilSak(call.parameters["saksnummer"], vurdering1112Service, tilgangGateway) { vurdering1112 ->
+                if (!harVeilederrolle(tilgangGateway)) {
+                    return@medTilgangTilSak call.svarFeil(HttpStatusCode.Forbidden, MANGLER_VEILEDERROLLE)
+                }
+                val vurdering = request.tilDomene(call.bruker().ident)
+                svarPåLagring(vurdering1112Service.lagreVilkår(vurdering1112, vurdering)) {
+                    VilkarGrunnlagDto(vurdering1112Service.hentVilkår(vurdering1112)?.tilDto())
+                }
+            }
+        }
+
+        post("/beslutt") {
+            val request = call.receive<BesluttRequest>()
+            if (!request.erGyldig()) {
+                return@post call.svarFeil(HttpStatusCode.BadRequest, "Kommentar er påkrevd når saken sendes tilbake")
+            }
+            val kommentar = request.kommentar?.trim()?.takeIf { it.isNotEmpty() }
+
+            medTilgangTilSak(call.parameters["saksnummer"], vurdering1112Service, tilgangGateway) { vurdering1112 ->
+                // Som FATTE_VEDTAK i behandlingsflyt: bare saksbehandlere med beslutterrollen (NAY) kan beslutte
+                if (Rolle.BESLUTTER !in tilgangGateway.hentRoller(call.token())) {
+                    return@medTilgangTilSak call.svarFeil(HttpStatusCode.Forbidden, "Krever beslutterrollen")
+                }
+                val beslutter = call.bruker().ident
+                val resultat = when (request.utfall) {
+                    Beslutningsutfall.GODKJENT -> vurdering1112Service.godkjenn(vurdering1112, beslutter)
+                    Beslutningsutfall.SENDT_TILBAKE ->
+                        vurdering1112Service.sendTilbake(vurdering1112, beslutter, requireNotNull(kommentar))
+                }
+                when (resultat) {
+                    // Svarer med saken slik den er nå, så frontend får ny status og nye handlinger
+                    BesluttResultat.Utført -> svarMedSak(
+                        requireNotNull(vurdering1112Service.hent(vurdering1112.arenasaksnummer)),
+                        vurdering1112Service,
+                        tilgangGateway,
+                        pdlGateway,
+                    )
+                    is BesluttResultat.IkkeTilBeslutning -> call.respond(
+                        HttpStatusCode.Conflict,
+                        KonfliktResponse("Saken er ikke klar til beslutning", resultat.status),
+                    )
+                    BesluttResultat.SammeSomVurderte ->
+                        call.svarFeil(HttpStatusCode.Forbidden, "Du kan ikke beslutte en vurdering du har gjort selv")
+                }
+            }
+        }
+    }
+}
+
+// Vurderinger gjøres av veileder på Nav-kontoret (lokalkontor). Beslutter (NAY) har en egen rolle.
+private suspend fun RoutingContext.harVeilederrolle(tilgangGateway: TilgangGateway): Boolean =
+    Rolle.SAKSBEHANDLER_OPPFOLGING in tilgangGateway.hentRoller(call.token())
+
+private const val UGYLDIG_SAKSNUMMER = "Saksnummer må ha formatet år-løpenummer"
+private const val MANGLER_VEILEDERROLLE = "Krever veilederrollen (saksbehandler oppfølging)"
+
+private suspend fun RoutingContext.svarMedSak(
+    vurdering1112: Vurdering1112,
+    vurdering1112Service: Vurdering1112Service,
+    tilgangGateway: TilgangGateway,
+    pdlGateway: PdlGateway,
+) {
+    val roller = tilgangGateway.hentRoller(call.token())
+    val handlinger = vurdering1112Service.handlinger(vurdering1112, call.bruker().ident, roller)
+    val tilbakesending = vurdering1112Service.hentTilbakesending(vurdering1112)
+    val person = PersonDto(
+        fødselsnummer = vurdering1112.personident.verdi,
+        navn = pdlGateway.hentNavn(vurdering1112.personident)?.fulltNavn,
+    )
+    call.respond(vurdering1112.tilDto(person, handlinger, tilbakesending))
+}
+
+/**
+ * Svarer 201 med [grunnlag] slik det er etter lagring, eller 409 når saken ikke kan endres.
+ */
+private suspend fun RoutingContext.svarPåLagring(
+    resultat: LagreResultat,
+    grunnlag: suspend () -> Any,
+) = when (resultat) {
+    LagreResultat.Lagret -> call.respond(HttpStatusCode.Created, grunnlag())
+    is LagreResultat.IkkeRedigerbar -> call.respond(
+        HttpStatusCode.Conflict,
+        KonfliktResponse("Vurderingene kan ikke endres mens saken har status ${resultat.status}", resultat.status),
+    )
+}
+
+// Triggeren får ikke person eller handlinger; de er bare for saksbehandlere som har fått sjekket tilgang
+private fun Vurdering1112.tilDto(
+    person: PersonDto? = null,
+    handlinger: Handlinger? = null,
+    tilbakesending: Beslutning? = null,
+) =
+    Vurdering1112Dto(
+        arenasaksnummer = arenasaksnummer.verdi,
+        status = status,
+        opprettetTid = opprettetTid,
+        person = person,
+        handlinger = handlinger?.let { HandlingerDto(it.kanVurdere, it.kanBeslutte) },
+        tilbakesending = tilbakesending?.let { TilbakesendingDto(it.kommentar, it.besluttetAv, it.tidspunkt) },
+    )
+
+private fun Sporing.tilDto() = SporingDto(vurdertAv, opprettetTid, besluttetAv, besluttetTid)
+
+private fun RelevansVurdering.tilDto() = RelevansVurderingDto(relevans, begrunnelse, sporing.tilDto())
+
+private fun VilkarVurdering.tilDto() = VilkarVurderingDto(
+    vilkårsvurdering, erIArbeid, erNærVedÅØkeArbeidsevnen, erNærVedÅKommeIArbeid, deltarPåOpplæringstiltak,
+    opplæringstiltakSluttdato, begrunnelseTilBrev, brevtekst, sporing.tilDto(),
+)
+
+private fun LagreVilkarRequest.tilDomene(vurdertAv: String) = VilkarVurdering(
+    vilkårsvurdering, erIArbeid, erNærVedÅØkeArbeidsevnen, erNærVedÅKommeIArbeid, deltarPåOpplæringstiltak,
+    opplæringstiltakSluttdato, begrunnelseTilBrev, brevtekst, Sporing(vurdertAv, LocalDateTime.now()),
+)

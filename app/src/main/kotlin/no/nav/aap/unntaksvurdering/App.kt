@@ -27,13 +27,13 @@ import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.arenaoppslag.arenaRoutes
 import no.nav.aap.unntaksvurdering.database.Database
-import no.nav.aap.unntaksvurdering.notat.NotatService
-import no.nav.aap.unntaksvurdering.notat.notatRoutes
 import no.nav.aap.unntaksvurdering.pdl.PdlGateway
 import no.nav.aap.unntaksvurdering.pdl.PdlGatewayImpl
 import no.nav.aap.unntaksvurdering.plugins.statusPages
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGatewayImpl
+import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Service
+import no.nav.aap.unntaksvurdering.vurdering1112.vurdering1112Routes
 import org.slf4j.LoggerFactory
 import java.util.UUID
 import javax.sql.DataSource
@@ -83,14 +83,14 @@ fun Application.server(
 
     authentication(listOf(IdentityProvider.ENTRA_ID), texasHttpClient)
 
-    val notatService = NotatService(database, pdlGateway)
+    val vurdering1112Service = Vurdering1112Service(database, arenaoppslagGateway)
 
     routing {
         actuator()
         authenticate(IdentityProvider.ENTRA_ID.value) {
             route("/api") {
                 arenaRoutes(arenaoppslagGateway, tilgangGateway)
-                notatRoutes(notatService, tilgangGateway)
+                vurdering1112Routes(vurdering1112Service, tilgangGateway, pdlGateway, AppConfig.tillatteTriggere())
             }
         }
     }

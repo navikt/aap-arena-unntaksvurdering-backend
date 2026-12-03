@@ -76,6 +76,8 @@ spec:
         - host: arenaoppslag.dev-fss-pub.nais.io
         - host: pdl-api.dev-fss-pub.nais.io
   env:
+    - name: TILLATTE_TRIGGERE # Apper som kan opprette 11-12-vurderinger (azp_name), kommaseparert
+      value: "dev-gcp:nais:azure-token-generator"
     - name: INTEGRASJON_TILGANG_URL
       value: http://tilgang
     - name: INTEGRASJON_TILGANG_SCOPE

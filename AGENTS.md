@@ -44,13 +44,56 @@ app/src/main/kotlin/no/nav/aap/unntaksvurdering/
   tilgang/               TilgangGateway (aap-tilgang) og medTilgangTilPerson
   arenaoppslag/          Gateway og rute mot aap-arenaoppslag
   pdl/                   PdlGateway: alle folkeregisteridenter til en person
-  notat/                 PoC: rute, service og repository for notater
+  vurdering1112/         11-12-vurderingen (saken): domene, repository, service, alle /api/11-12-ruter
+  relevans/              Skjema 1: grunnlag og vurdering for om 11-12 er relevant
+  vilkar/                Skjema 2: grunnlag og vurdering for vilkårene i 11-12
 .nais/                   dev.yaml og prod.yaml, ett komplett manifest per miljø
 .github/workflows/       pr.yml, release.yml (aap-workflows)
 ```
 
-Ny funksjonalitet får en egen pakke (`notat/` er malen): `XxxRoutes.kt`, `XxxService.kt`, `XxxRepository.kt`.
-`App.kt` kobler sammen. Det finnes ingen dependency injection; send avhengigheter inn i konstruktøren.
+Nytt skjema får en egen pakke med repository (`relevans/` er malen). Ruter og service for 11-12-vurderingen ligger i
+`vurdering1112/`. `App.kt` kobler sammen. Det finnes ingen dependency injection; send avhengigheter inn i
+konstruktøren.
+
+## Domenet
+
+- **11-12-vurdering** (`vurdering_11_12`): saken vi jobber på, knyttet til et arenasaksnummer (`år-løpenummer`).
+  Tilsvarer en behandling i behandlingsflyt. **Én per arenasak, aldri flere** (`UNIQUE` i databasen).
+  Opprettes av en ekstern trigger med M2M-token (`POST /api/11-12/{saksnummer}/opprett`). Personident hentes fra
+  arenaoppslag ved opprettelse, lagres på saken og brukes i all tilgangskontroll etterpå.
+- **Arenasaksnummeret er nøkkelen** i alle endepunkter: `/api/11-12/{saksnummer}/...`. Det er ikke en
+  personidentifikator, så det kan stå i URL.
+- **Grunnlag og vurdering:** hvert skjema har en vurderingstabell og en grunnlagstabell. Grunnlaget peker på
+  gjeldende vurdering med `aktiv = true`. Se skillen `ny-vurdering`.
+- **Vurderinger slettes eller endres aldri.** Ny vurdering: forrige grunnlag får `aktiv = false`, og ny vurdering og
+  nytt aktivt grunnlag settes inn i samme transaksjon. Eneste unntak er at `besluttet_av`/`besluttet_tid` settes
+  én gang.
+- **Status og regler** (håndheves i `Vurdering1112Service`, som låser saksraden med `FOR UPDATE` før sjekken):
+
+  | Status | Hos | Vurderinger kan endres | Kan besluttes |
+  |---|---|---|---|
+  | `ÅPEN` | veileder | ja | nei |
+  | `TIL_BESLUTNING` | beslutter | nei (409) | ja |
+  | `SENDT_TILBAKE` | veileder | ja | nei (409) |
+  | `BESLUTTET` | ingen | nei (409) | nei (409) |
+
+  Lagret vilkårsvurdering sender saken til beslutter (`TIL_BESLUTNING`), også etter tilbakesending.
+- **Vurdering:** `POST` på skjemaene krever rollen `SAKSBEHANDLER_OPPFOLGING` (veileder på Nav-kontoret, hentet fra
+  aap-tilgang `/roller`). Uten rollen svarer vi 403.
+- **Beslutning:** `POST /api/11-12/{saksnummer}/beslutt` med `utfall` `GODKJENT` eller `SENDT_TILBAKE`.
+  Tilbakesending krever kommentar. Som `FATTE_VEDTAK` i behandlingsflyt: krever rollen `BESLUTTER` (NAY, hentet fra
+  aap-tilgang `/roller`), og beslutter kan ikke ha gjort noen av de aktive vurderingene selv (fire øyne).
+  Beslutningene lagres i `beslutning`-tabellen, som bare får nye rader.
+- **Frontend utleder visning fra `GET /api/11-12/{saksnummer}`:** `handlinger.kanVurdere` og
+  `handlinger.kanBeslutte` er regnet ut for innlogget bruker ut fra status, rolle og fire øyne. Begge `false` betyr skrivebeskyttet visning.
+  `tilbakesending` har beslutters kommentar når status er `SENDT_TILBAKE`. Legg nye regler i servicen og i
+  `Handlinger`, ikke i frontend.
+- **Person i saken:** `GET /api/11-12/{saksnummer}` har `person` med fødselsnummer (lagret ved opprettelse) og navn
+  (fra PDL ved hvert oppslag, cachet i 15 minutter). Bare etter tilgangssjekk, aldri i svaret til triggeren.
+- **Automatiske vurderinger** lagres med `vurdert_av = VurdertAv.KELVIN`. Skjema 1 får `JA` automatisk ved
+  opprettelse.
+- **Ikke bygd ennå** (se flyten i teamets skisse): oppgaver i oppgavekø, arkivering i
+  Joark, vedtak i Arena og brevbestilling.
 
 ## Kommandoer
 
@@ -59,7 +102,7 @@ Ny funksjonalitet får en egen pakke (`notat/` er malen): `XxxRoutes.kt`, `XxxSe
 ./gradlew :app:test --tests 'no.nav.aap.unntaksvurdering.AppTest'
 ./gradlew :app:compileKotlin                               # rask kompileringssjekk
 ./gradlew build                                            # bygger også app-all.jar for Dockerfile
-./gradlew :app:runTestApp                                  # lokal app på :8080 med fakes, Postgres via Testcontainers
+./gradlew :app:runTestApp                                  # lokal app på :8089 med fakes, Postgres via Testcontainers
 docker-compose up -d postgres                              # alternativ: varig Postgres på localhost:5440
 DB_JDBC_URL='jdbc:postgresql://localhost:5440/postgres?user=postgres' ./gradlew :app:runTestApp
 ```
@@ -72,6 +115,12 @@ Testcontainers. IntelliJ-konfigurasjonene ligger i `.run/`: `TestApp (med testco
 `TestApp (med docker-compose)` og `TestApp (mot lokal arenaoppslag)`. Docker-compose-varianten starter
 `docker-compose up postgres` først. Alle krever Docker.
 
+Bare i `TestApp`, aldri i prod (koden ligger i testkildene):
+- **Testsaker** opprettes ved oppstart hvis de ikke finnes: `2024-101` (`ÅPEN`), `2024-102` (`TIL_BESLUTNING`) og
+  `2024-103` (`SENDT_TILBAKE`). Veileder er `Z999999` og beslutter `Z888888`, som tokenene som skrives ut.
+- **Dev-endepunkt** uten token: `POST localhost:8089/dev/11-12/{saksnummer}/opprett` oppretter en ny sak, som triggeren ellers gjør.
+- Legg ikke dev-endepunkter eller testdata i `app/src/main`.
+
 ## Kjerneregler
 
 - **Lagdeling:** rute → service → repository. Ruter validerer input, sjekker tilgang og mapper til DTO.
@@ -81,9 +130,9 @@ Testcontainers. IntelliJ-konfigurasjonene ligger i `.run/`: `TestApp (med testco
 - **SQL:** rå JDBC med `PreparedStatement` og `?`-parametere. Aldri bygg SQL med strengkonkatenering av input.
   Ingen ORM.
 - **Migrasjoner:** én ny fil per endring, `V<n>__beskrivelse.sql`. Endre aldri en migrasjon som er deployet.
-- **Tilgang:** alle `/api`-ruter som gjelder en person, går gjennom `medTilgangTilPerson`. Den validerer
-  personidenten, avviser M2M-token og spør aap-tilgang med saksbehandlers token. Ikke hopp over den, heller ikke for
-  lesing.
+- **Tilgang:** alle `/api/11-12`-ruter for saksbehandlere går gjennom `medTilgangTilSak`, trigger-ruter gjennom
+  `medTilgangForTrigger`, og ruter med personident i body gjennom `medTilgangTilPerson`. Saksbehandlerrutene avviser
+  M2M-token og spør aap-tilgang med saksbehandlers token. Ikke hopp over dem, heller ikke for lesing.
 - **Personidentifikator** (fødselsnummer, d-nummer) skal aldri stå i URL. Bruk `POST` med identen i JSON-body.
 - **Identer kan endre seg.** En person kan bytte fødselsnummer (f.eks. fra d-nummer). Derfor:
   - Lagring: bruk identen saksbehandler oppga.
@@ -93,6 +142,10 @@ Testcontainers. IntelliJ-konfigurasjonene ligger i `.run/`: `TestApp (med testco
   - Tilgangssjekk mot aap-tilgang gjøres med den oppgitte identen.
 - **Logging:** aldri logg fødselsnummer, navn, token eller request-body. `Personident.toString()` er maskert med vilje.
 - **Domeneobjekter returneres ikke direkte.** Map til en DTO i rutefilen.
+- **Alle svar fra `/api` og `/dev` er JSON,** også feil og `POST`. Frontend forventer det. Feil sendes med
+  `call.svarFeil(status, melding)` (`{"melding": ...}`), aldri `call.respond(HttpStatusCode.X)` uten body. Lagring
+  svarer med oppdatert grunnlag, beslutning med saken. 401, 404 og 405 som Ktor lager selv, gjøres om til JSON i
+  `plugins/StatusPages.kt`. Bare `/actuator/*` svarer med tekst.
 - **Utgående kall:** lag en gateway med et grensesnitt (`XxxGateway`) og en impl (`XxxGatewayImpl`). Bruk
   `AzureOBOTokenProvider` når saksbehandler er kjent, `AzureM2MTokenProvider` bare for kall uten bruker. Unntak: PDL
   kalles med M2M, fordi OBO mot PDL krever egne AD-roller og tilgangen allerede er sjekket. Legg URL og

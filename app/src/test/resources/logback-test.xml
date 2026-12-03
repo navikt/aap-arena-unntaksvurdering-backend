@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lesbare logger for tester og TestApp. Logback velger logback-test.xml foran logback.xml (JSON) i main. -->
+<configuration>
+    <appender name="pretty" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%cyan(%d{HH:mm:ss.SSS}) %gray([%thread]) %highlight(%-5level) %magenta(%logger{36}) [callId=%X{callId}] - %msg%n
+            </pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="pretty"/>
+    </root>
+
+    <!-- I Nais går team-logs til en egen TCP-appender. Lokalt finnes den ikke, så vi skriver til konsollen. -->
+    <logger name="team-logs" level="TRACE" additivity="false">
+        <appender-ref ref="pretty"/>
+    </logger>
+
+    <logger name="io.netty" level="INFO"/>
+    <logger name="org.testcontainers" level="INFO"/>
+    <logger name="com.zaxxer.hikari" level="INFO"/>
+</configuration>
