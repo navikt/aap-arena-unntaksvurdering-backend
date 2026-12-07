@@ -14,26 +14,47 @@ jobs:
     secrets: inherit
 
   dev:
+    needs: gradle
+    runs-on: ubuntu-latest
+    environment: dev-gcp
+    concurrency: dev-deploy
     permissions:
       contents: read
       id-token: write
-    needs: gradle
-    uses: navikt/aap-workflows/.github/workflows/deploy.yml@main
-    concurrency: dev-deploy
-    secrets: inherit
-    with:
-      cluster: dev-gcp
-      manifest: .nais/dev.yaml
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: nais/login@40b72a35a18ddf2ad74b632461139ab838cc2a2f # v0
+        id: login
+        with:
+          team: aap
+      - uses: nais/deploy/actions/deploy@427e29c94d911626a023a76f402f6dcae1f840b7 # v3
+        env:
+          CLUSTER: dev-gcp
+          RESOURCE: .nais/dev.yaml
+          VAR: image=${{ steps.login.outputs.registry }}/${{ github.event.repository.name }}:${{ github.sha }}
 
   prod:
     if: github.ref == 'refs/heads/main'
+    needs: dev
+    runs-on: ubuntu-latest
+    environment: prod-gcp
+    concurrency: prod-deploy
     permissions:
       contents: read
       id-token: write
-    needs: dev
-    uses: navikt/aap-workflows/.github/workflows/deploy.yml@main
-    concurrency: prod-deploy
-    secrets: inherit
-    with:
-      cluster: prod-gcp
-      manifest: .nais/prod.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: nais/login@40b72a35a18ddf2ad74b632461139ab838cc2a2f # v0
+        id: login
+        with:
+          team: aap
+      - uses: nais/deploy/actions/deploy@427e29c94d911626a023a76f402f6dcae1f840b7 # v3
+        env:
+          CLUSTER: prod-gcp
+          RESOURCE: .nais/prod.yaml
+          VAR: image=${{ steps.login.outputs.registry }}/${{ github.event.repository.name }}:${{ github.sha }}
