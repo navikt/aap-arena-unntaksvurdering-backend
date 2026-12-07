@@ -20,14 +20,14 @@ spec:
   terminationGracePeriodSeconds: 30
   liveness:
     path: /actuator/live
-    initialDelay: 5
+    initialDelay: 20
     periodSeconds: 5
-    failureThreshold: 10
+    failureThreshold: 5
   readiness:
     path: /actuator/ready
-    initialDelay: 5
+    initialDelay: 20
     periodSeconds: 5
-    failureThreshold: 10
+    failureThreshold: 5
   prometheus:
     enabled: true
     path: /actuator/metrics
