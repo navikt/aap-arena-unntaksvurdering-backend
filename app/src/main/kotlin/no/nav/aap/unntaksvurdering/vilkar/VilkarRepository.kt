@@ -59,11 +59,18 @@ class VilkarRepository(private val connection: Connection) {
             stmt.executeQuery().use { rs -> if (rs.next()) tilVurdering(rs) else null }
         }
 
-    fun lagre(vurdering1112Id: Long, vurdering: VilkarVurdering) {
+    /**
+     * Ingen vilkårsvurdering er gjeldende etterpå. Vurderingsraden står urørt som historikk.
+     */
+    fun deaktiver(vurdering1112Id: Long) {
         connection.prepareStatement(deaktiverGrunnlag).use { stmt ->
             stmt.setLong(1, vurdering1112Id)
             stmt.executeUpdate()
         }
+    }
+
+    fun lagre(vurdering1112Id: Long, vurdering: VilkarVurdering) {
+        deaktiver(vurdering1112Id)
         val vurderingId = connection.prepareStatement(insertVurdering, arrayOf("id")).use { stmt ->
             stmt.setString(1, vurdering.vilkårsvurdering)
             stmt.setBoolean(2, vurdering.erIArbeid)

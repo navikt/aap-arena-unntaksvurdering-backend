@@ -19,6 +19,8 @@ import no.nav.aap.arenaoppslag.kontrakt.apiv1.HarHistorikkResponse
 import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.OidcToken
 import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.TokenProvider
 import no.nav.aap.tilgang.Rolle
+import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
+import no.nav.aap.unntaksvurdering.ansatt.AnsattNavnOgEnhet
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.database.Database
@@ -49,7 +51,7 @@ private const val TESTSAK_TIL_BESLUTNING = "2024-102"
 private const val TESTSAK_SENDT_TILBAKE = "2024-103"
 
 /**
- * Kjører appen lokalt med fakes for aap-tilgang, PDL og Texas. arenaoppslag er fake med mindre
+ * Kjører appen lokalt med fakes for aap-tilgang, PDL, NOM/Norg2 og Texas. arenaoppslag er fake med mindre
  * INTEGRASJON_ARENAOPPSLAG_URL er satt.
  *
  * Database:
@@ -78,6 +80,7 @@ fun main() {
             arenaoppslagGateway = arenaoppslagGateway,
             tilgangGateway = LokaleFakes.tilgang,
             pdlGateway = LokaleFakes.pdl,
+            ansattInfoGateway = LokaleFakes.ansattInfo,
             texasHttpClient = LokaleFakes.texas,
         )
         devRoutes(vurdering1112Service)
@@ -95,16 +98,16 @@ private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service) {
                 ?: return@post call.svarFeil(HttpStatusCode.BadRequest, "Saksnummer må ha formatet år-løpenummer")
             when (val resultat = vurdering1112Service.opprett(saksnummer)) {
                 is OpprettResultat.Opprettet -> call.respond(HttpStatusCode.Created, resultat.vurdering1112.tilDevDto())
-                is OpprettResultat.FantesFraFør -> call.respond(HttpStatusCode.OK, resultat.vurdering1112.tilDevDto())
+                is OpprettResultat.ÅpenBehandlingFinnes -> call.respond(HttpStatusCode.OK, resultat.vurdering1112.tilDevDto())
                 OpprettResultat.SakFinnesIkkeIArena -> call.svarFeil(HttpStatusCode.NotFound, "Fant ikke saken i Arena")
             }
         }
     }
 }
 
-private data class DevSakDto(val arenasaksnummer: String, val status: String)
+private data class DevSakDto(val behandlingId: String, val arenasaksnummer: String, val status: String)
 
-private fun Vurdering1112.tilDevDto() = DevSakDto(arenasaksnummer.verdi, status.name)
+private fun Vurdering1112.tilDevDto() = DevSakDto(behandlingId.toString(), arenasaksnummer.verdi, status.name)
 
 /**
  * Tre saker i ulike tilstander. Lages bare når de ikke finnes fra før, så det går fint med varig database
@@ -229,6 +232,14 @@ private object LokaleFakes {
     val pdl = object : PdlGateway {
         override suspend fun hentAlleIdenter(personident: Personident) = listOf(personident)
         override suspend fun hentNavn(personident: Personident) = Navn("Lokal", "Test", "Testesen")
+        override fun close() {}
+    }
+
+    val ansattInfo = object : AnsattInfoGateway {
+        override suspend fun hentNavnOgEnhet(navIdent: String) = when (navIdent) {
+            "Z888888" -> AnsattNavnOgEnhet("Berit Beslutter", "Nav Arbeid og ytelser Innlandet")
+            else -> AnsattNavnOgEnhet("Vera Veileder", "Nav Grünerløkka")
+        }
         override fun close() {}
     }
 

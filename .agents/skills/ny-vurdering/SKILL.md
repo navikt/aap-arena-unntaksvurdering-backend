@@ -29,7 +29,6 @@ Hvert skjema har to tabeller: `<skjema>_vurdering` og `<skjema>_grunnlag`. Domen
    - `INSERT INTO <skjema>_grunnlag (..., aktiv) VALUES (..., TRUE)` som peker på den nye raden
 3. **Les alltid via aktivt grunnlag:** `JOIN <skjema>_vurdering ... WHERE g.vurdering_11_12_id = ? AND g.aktiv`.
 4. **Høyst én aktiv grunnlagsrad per 11-12-vurdering og skjema.** Repositoryet sikrer det med deaktiver-før-insert.
-   Vi bruker ikke partiell unik indeks, fordi H2 i testene ikke støtter den.
 5. **Eneste tillatte `UPDATE` på en vurderingsrad:** `besluttet_av` og `besluttet_tid`, og bare fra tomt til satt
    (`WHERE besluttet_av IS NULL`), og bare ved godkjenning. Tilbakesending rører ikke vurderingene; den lagres i
    `beslutning`-tabellen.
@@ -39,8 +38,7 @@ Hvert skjema har to tabeller: `<skjema>_vurdering` og `<skjema>_grunnlag`. Domen
 ## Oppskrift for nytt skjema
 
 1. **Migrasjon** `app/src/main/resources/db/migration/V<n>__<skjema>.sql`. Kopier `relevans_vurdering` og
-   `relevans_grunnlag` fra `V1__vurdering_11_12.sql`, bytt feltene. Endre aldri en migrasjon som er deployet. Unngå
-   syntaks H2 ikke forstår (`JSONB`, `ON CONFLICT`, partielle indekser).
+   `relevans_grunnlag` fra `V1__vurdering_11_12.sql`, bytt feltene. Endre aldri en migrasjon som er deployet.
 2. **Domene og repository** i `<skjema>/<Skjema>Repository.kt`: data class med feltene + `sporing: Sporing`, og
    `hentAktiv`, `lagre` og `beslutt` som i `RelevansRepository`. Enum lagres som `name` i `VARCHAR`.
    - Bare `?`-parametere. Ingen strengkonkatenering av input i SQL.

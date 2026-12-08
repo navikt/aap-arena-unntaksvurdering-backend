@@ -6,13 +6,21 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.LocalDateTime
+import java.util.UUID
 
 class Vurdering1112Repository(private val connection: Connection) {
 
-    fun hent(arenasaksnummer: Arenasaksnummer): Vurdering1112? =
-        connection.prepareStatement(select).use { stmt ->
-            stmt.setString(1, arenasaksnummer.verdi)
+    fun hent(behandlingId: UUID): Vurdering1112? =
+        connection.prepareStatement("$selectKolonner WHERE behandling_id = ?").use { stmt ->
+            stmt.setObject(1, behandlingId)
             stmt.executeQuery().use { rs -> if (rs.next()) tilVurdering1112(rs) else null }
+        }
+
+    /** Alle behandlinger på saken, eldste først. */
+    fun hentAlle(arenasaksnummer: Arenasaksnummer): List<Vurdering1112> =
+        connection.prepareStatement("$selectKolonner WHERE arenasaksnummer = ? ORDER BY opprettet_tid, id").use { stmt ->
+            stmt.setString(1, arenasaksnummer.verdi)
+            stmt.executeQuery().use { rs -> generateSequence { if (rs.next()) tilVurdering1112(rs) else null }.toList() }
         }
 
     /**
@@ -28,18 +36,18 @@ class Vurdering1112Repository(private val connection: Connection) {
             }
         }
 
-    fun opprett(arenasaksnummer: Arenasaksnummer, personident: Personident, tidspunkt: LocalDateTime): Long =
-        connection.prepareStatement(insert, arrayOf("id")).use { stmt ->
-            stmt.setString(1, arenasaksnummer.verdi)
-            stmt.setString(2, personident.verdi)
-            stmt.setString(3, Vurdering1112Status.ÅPEN.name)
-            stmt.setTimestamp(4, Timestamp.valueOf(tidspunkt))
+    fun opprett(arenasaksnummer: Arenasaksnummer, personident: Personident, tidspunkt: LocalDateTime): UUID {
+        val behandlingId = UUID.randomUUID()
+        connection.prepareStatement(insert).use { stmt ->
+            stmt.setObject(1, behandlingId)
+            stmt.setString(2, arenasaksnummer.verdi)
+            stmt.setString(3, personident.verdi)
+            stmt.setString(4, Vurdering1112Status.ÅPEN.name)
+            stmt.setTimestamp(5, Timestamp.valueOf(tidspunkt))
             stmt.executeUpdate()
-            stmt.generatedKeys.use { keys ->
-                check(keys.next()) { "Fikk ikke generert id for 11-12-vurdering" }
-                keys.getLong(1)
-            }
         }
+        return behandlingId
+    }
 
     fun oppdaterStatus(id: Long, status: Vurdering1112Status) {
         connection.prepareStatement("UPDATE vurdering_11_12 SET status = ? WHERE id = ?").use { stmt ->
@@ -51,6 +59,7 @@ class Vurdering1112Repository(private val connection: Connection) {
 
     private fun tilVurdering1112(rs: ResultSet) = Vurdering1112(
         id = rs.getLong("id"),
+        behandlingId = rs.getObject("behandling_id", UUID::class.java),
         arenasaksnummer = requireNotNull(Arenasaksnummer.fraString(rs.getString("arenasaksnummer"))),
         personident = requireNotNull(Personident.fraString(rs.getString("personident"))),
         status = Vurdering1112Status.valueOf(rs.getString("status")),
@@ -59,14 +68,13 @@ class Vurdering1112Repository(private val connection: Connection) {
 
     private companion object {
         @Language("PostgreSQL")
-        val selectKolonner = "SELECT id, arenasaksnummer, personident, status, opprettet_tid FROM vurdering_11_12"
-
-        @Language("PostgreSQL")
-        val select = "$selectKolonner WHERE arenasaksnummer = ?"
+        val selectKolonner =
+            "SELECT id, behandling_id, arenasaksnummer, personident, status, opprettet_tid FROM vurdering_11_12"
 
         @Language("PostgreSQL")
         val insert = """
-            INSERT INTO vurdering_11_12 (arenasaksnummer, personident, status, opprettet_tid) VALUES (?, ?, ?, ?)
+            INSERT INTO vurdering_11_12 (behandling_id, arenasaksnummer, personident, status, opprettet_tid)
+            VALUES (?, ?, ?, ?, ?)
         """.trimIndent()
     }
 }

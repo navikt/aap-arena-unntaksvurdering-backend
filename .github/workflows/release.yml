@@ -37,7 +37,8 @@ jobs:
           VAR: image=${{ steps.login.outputs.registry }}/${{ github.event.repository.name }}:${{ github.sha }}
 
   prod:
-    if: github.ref == 'refs/heads/main'
+    # Ikke aktivert ennå. Bytt til `github.ref == 'refs/heads/main'` når appen skal ut i prod.
+    if: false
     needs: dev
     runs-on: ubuntu-latest
     environment: prod-gcp

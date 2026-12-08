@@ -72,6 +72,10 @@ spec:
         - application: tilgang
         - application: logging
           namespace: nais-system
+        - application: nom-api
+          namespace: nom
+        - application: norg2
+          namespace: org
       external:
         - host: arenaoppslag.dev-fss-pub.nais.io
         - host: pdl-api.dev-fss-pub.nais.io
@@ -90,3 +94,9 @@ spec:
       value: https://pdl-api.dev-fss-pub.nais.io
     - name: INTEGRASJON_PDL_SCOPE
       value: api://dev-fss.pdl.pdl-api/.default
+    - name: INTEGRASJON_NOM_URL
+      value: http://nom-api.nom/graphql
+    - name: INTEGRASJON_NOM_SCOPE
+      value: api://dev-gcp.nom.nom-api/.default
+    - name: INTEGRASJON_NORG_URL
+      value: http://norg2.org
