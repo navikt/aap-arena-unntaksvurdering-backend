@@ -100,7 +100,8 @@ beslutter med «Bytt bruker». Rollene følger gruppene i det lokale tokenet.
 
 ## Deploy
 
-`release.yml` startes manuelt fra GitHub Actions og deployer til dev-gcp. Deploy til prod er ikke slått på ennå.
+`release.yml` kjører ved push til `main` og kan også startes manuelt fra GitHub Actions. Den deployer til dev-gcp.
+Deploy til prod er ikke slått på ennå.
 
 ## Henvendelser
 
