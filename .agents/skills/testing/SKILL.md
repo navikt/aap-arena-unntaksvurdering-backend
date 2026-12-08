@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Hvordan skrive og kjøre tester i aap-unntaksvurdering - Ktor testApplication med H2 i PostgreSQL-modus, fakes for TilgangGateway og ArenaoppslagGateway, mock av Texas-introspeksjon og testtokens. Bruk før du skriver, endrer, kjører eller feilsøker en test.
+description: Hvordan skrive og kjøre tester i aap-unntaksvurdering - Ktor testApplication med Postgres i Testcontainers, fakes for TilgangGateway og ArenaoppslagGateway, mock av Texas-introspeksjon og testtokens. Bruk før du skriver, endrer, kjører eller feilsøker en test.
 ---
 
 # Testing
@@ -20,19 +20,19 @@ Hentet fra postmottak og behandlingsflyt, tilpasset en app uten motor og flyt:
    `object : XxxGateway { ... }` i testen med styrbar oppførsel. Det er ikke MockK i prosjektet; ikke legg det til
    uten grunn.
 2. **Test gjennom API-et.** De fleste tester går via `testApplication` og treffer ekte ruter, ekte tilgangssjekk,
-   ekte service og ekte SQL mot H2. Det beviser at delene henger sammen.
+   ekte service og ekte SQL mot Postgres. Det beviser at delene henger sammen.
 3. **Billigste test som beviser oppførselen.** Ren logikk uten IO (validering, mapping) testes direkte uten server.
 4. **Én oppførsel per test.** Navngi etter scenario og forventet resultat, på norsk med æøå:
    `` `gir 403 når aap-tilgang avviser` ``.
-5. **Lokale testdata.** Hver test oppretter egne data. `testApp` gir en ny in-memory-database per test
-   (`jdbc:h2:mem:<uuid>`), så tester påvirker ikke hverandre.
+5. **Lokale testdata.** Hver test oppretter egne data. `testApp` gir en ny database per test i en felles
+   Postgres-container, så tester påvirker ikke hverandre.
 6. **Test egen logikk, ikke biblioteker.** Ikke test Jackson, Ktor eller Hikari. Test klientens kontrakt (sti,
    payload, mapping) med `MockEngine` når du lager en ny gateway.
 
 ## Oppsett (se `AppTest.kt`)
 
-- **Database:** `JdbcDataSource` med `MODE=PostgreSQL;DB_CLOSE_DELAY=-1`. `server(...)` kjører Flyway, så
-  migrasjonene testes hver gang.
+- **Database:** `nyDatabase()` lager en ny database i en felles Postgres-container (`postgres:17`, startes én gang
+  per testkjøring). `server(...)` kjører Flyway, så migrasjonene testes hver gang. Krever Docker.
 - **Autentisering:** `server(..., texasHttpClient = texasKlient)`. `texasKlient` er en `MockEngine` som svarer
   `{"active":true}`. Sett `System.setProperty("nais.token.introspection.endpoint", ...)` før appen starter.
 - **Token:** `saksbehandlerToken()` lager en HS256-signert JWT med `NAVident` og en `oid` som er ulik `sub`,
@@ -64,16 +64,10 @@ val gateway = ArenaoppslagGatewayImpl(HttpKlient.lag(engine), tokenProvider = fa
 
 Sett `INTEGRASJON_XXX_URL`/`_SCOPE` som system properties i testen; `requiredConfigForKey` leser dem.
 
-## Begrensninger med H2
-
-H2 i PostgreSQL-modus støtter ikke alt (`JSONB`, `ON CONFLICT`, partielle indekser m.m.). Trenger en migrasjon
-eller spørring slik syntaks, si fra til brukeren. Da bør vi innføre Testcontainers med ekte Postgres for
-repository-testene, og tagge dem så de kan hoppes over uten Docker.
-
 ## Kjøre
 
 ```bash
-./gradlew :app:test                                   # alle, ~10 s, uten Docker
+./gradlew :app:test                                   # alle, krever Docker
 ./gradlew :app:test --tests '*AppTest'                # én klasse
 ./gradlew :app:test --tests '*AppTest.gir 403*'       # én test
 ```

@@ -11,6 +11,7 @@ import no.nav.aap.unntaksvurdering.vurdering1112.Arenasaksnummer
 import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112
 import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Service
 import org.slf4j.LoggerFactory
+import java.util.UUID
 
 private val logger = LoggerFactory.getLogger("Tilgangskontroll")
 
@@ -32,31 +33,66 @@ suspend fun RoutingContext.medTilgangTilPerson(
 }
 
 /**
- * Slår opp 11-12-vurderingen på arenasaksnummeret og sjekker tilgang til personen som ble lagret da saken
- * ble opprettet. [block] kjøres bare når saksbehandler har tilgang.
+ * Slår opp behandlingen og sjekker tilgang til personen som ble lagret da den ble opprettet. [block] kjøres bare
+ * når saksbehandler har tilgang.
  *
- * Mangler saken, svarer vi 404 før tilgangssjekken, så frontend kan skille «ikke opprettet» fra «ingen tilgang».
- * Det betyr at alle med gyldig saksbehandlertoken kan se om et saksnummer finnes hos oss, men ikke noe mer.
+ * Mangler behandlingen, eller hører den til en annen arenasak, svarer vi 404 før tilgangssjekken, så frontend kan
+ * skille «ikke opprettet» fra «ingen tilgang». Det betyr at alle med gyldig saksbehandlertoken kan se om en
+ * behandling finnes hos oss, men ikke noe mer.
  */
 suspend fun RoutingContext.medTilgangTilSak(
     arenasaksnummer: String?,
+    behandlingId: String?,
     vurdering1112Service: Vurdering1112Service,
     tilgangGateway: TilgangGateway,
     block: suspend RoutingContext.(Vurdering1112) -> Unit,
 ) {
     val saksnummer = Arenasaksnummer.fraString(arenasaksnummer)
-        ?: return call.svarFeil(HttpStatusCode.BadRequest, "Saksnummer må ha formatet år-løpenummer")
+        ?: return call.svarFeil(HttpStatusCode.BadRequest, UGYLDIG_SAKSNUMMER)
+    val id = behandlingId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        ?: return call.svarFeil(HttpStatusCode.BadRequest, "behandlingId må være en UUID")
 
     if (call.token().isClientCredentials()) {
-        return call.svarFeil(HttpStatusCode.Forbidden, "Endepunktet krever saksbehandlertoken")
+        return call.svarFeil(HttpStatusCode.Forbidden, KREVER_SAKSBEHANDLERTOKEN)
     }
 
-    val vurdering1112 = vurdering1112Service.hent(saksnummer)
-        ?: return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen 11-12-vurdering for saken")
+    val vurdering1112 = vurdering1112Service.hent(id)?.takeIf { it.arenasaksnummer == saksnummer }
+        ?: return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen 11-12-vurdering med behandlingId på saken")
 
     if (!harSaksbehandlerTilgang(vurdering1112.personident, tilgangGateway)) return
     block(vurdering1112)
 }
+
+/**
+ * Henter alle behandlinger på arenasaken og sjekker tilgang til personen saken tilhører. [block] kjøres bare når
+ * saksbehandler har tilgang. Ingen behandlinger gir 404, som i [medTilgangTilSak].
+ */
+suspend fun RoutingContext.medTilgangTilArenasak(
+    arenasaksnummer: String?,
+    vurdering1112Service: Vurdering1112Service,
+    tilgangGateway: TilgangGateway,
+    block: suspend RoutingContext.(Arenasaksnummer, List<Vurdering1112>) -> Unit,
+) {
+    val saksnummer = Arenasaksnummer.fraString(arenasaksnummer)
+        ?: return call.svarFeil(HttpStatusCode.BadRequest, UGYLDIG_SAKSNUMMER)
+
+    if (call.token().isClientCredentials()) {
+        return call.svarFeil(HttpStatusCode.Forbidden, KREVER_SAKSBEHANDLERTOKEN)
+    }
+
+    val behandlinger = vurdering1112Service.hentAlle(saksnummer)
+    if (behandlinger.isEmpty()) {
+        return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen 11-12-vurdering for saken")
+    }
+
+    // En arenasak tilhører én person. Ulike identer på behandlingene er samme person med nytt nummer, så vi sjekker
+    // tilgang med identen på den nyeste.
+    if (!harSaksbehandlerTilgang(behandlinger.last().personident, tilgangGateway)) return
+    block(saksnummer, behandlinger)
+}
+
+private const val UGYLDIG_SAKSNUMMER = "Saksnummer må ha formatet år-løpenummer"
+private const val KREVER_SAKSBEHANDLERTOKEN = "Endepunktet krever saksbehandlertoken"
 
 /**
  * For maskin-til-maskin-kall fra triggere. Godtar bare M2M-token fra apper i [tillatteApper] (`azp_name`).
@@ -84,7 +120,7 @@ private suspend fun RoutingContext.harSaksbehandlerTilgang(
     val token = call.token()
     if (token.isClientCredentials()) {
         // Endepunktene er for saksbehandlere. Et M2M-token har ingen NAVident å sjekke tilgang for.
-        call.svarFeil(HttpStatusCode.Forbidden, "Endepunktet krever saksbehandlertoken")
+        call.svarFeil(HttpStatusCode.Forbidden, KREVER_SAKSBEHANDLERTOKEN)
         return false
     }
     if (!tilgangGateway.harTilgangTilPerson(personident, token)) {

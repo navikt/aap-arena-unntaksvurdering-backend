@@ -54,7 +54,6 @@ dependencies {
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.nimbus.jose.jwt)
     testImplementation(libs.assertj.core)
-    testImplementation(libs.h2)
     testImplementation(libs.testcontainers.postgresql)
 }
 

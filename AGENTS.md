@@ -27,7 +27,7 @@ Detaljert veiledning ligger som skills i `.agents/skills/`:
 | Autentisering | Entra ID via Texas (`authentication(ENTRA_ID)` fra Kelvin `server`) |
 | Tilgangskontroll | aap-tilgang `POST /tilgang/person` (bare Tilgangsmaskinen) |
 | HTTP-klient | Ktor CIO, felles oppsett i `HttpKlient.lag()` |
-| Tester | `kotlin.test`, AssertJ, Ktor `testApplication`, H2 i PostgreSQL-modus |
+| Tester | `kotlin.test`, AssertJ, Ktor `testApplication`, Postgres med Testcontainers |
 
 Versjoner står i `gradle/libs.versions.toml`. Felles Gradle-oppsett ligger i
 `build-logic/src/main/kotlin/aap.conventions.gradle.kts`.
@@ -44,6 +44,7 @@ app/src/main/kotlin/no/nav/aap/unntaksvurdering/
   tilgang/               TilgangGateway (aap-tilgang) og medTilgangTilPerson
   arenaoppslag/          Gateway og rute mot aap-arenaoppslag
   pdl/                   PdlGateway: alle folkeregisteridenter til en person
+  ansatt/                AnsattInfoGateway: navn (NOM) og enhet (Norg2) for vurdert av og besluttet av
   vurdering1112/         11-12-vurderingen (saken): domene, repository, service, alle /api/11-12-ruter
   relevans/              Skjema 1: grunnlag og vurdering for om 11-12 er relevant
   vilkar/                Skjema 2: grunnlag og vurdering for vilkårene i 11-12
@@ -58,11 +59,14 @@ konstruktøren.
 ## Domenet
 
 - **11-12-vurdering** (`vurdering_11_12`): saken vi jobber på, knyttet til et arenasaksnummer (`år-løpenummer`).
-  Tilsvarer en behandling i behandlingsflyt. **Én per arenasak, aldri flere** (`UNIQUE` i databasen).
-  Opprettes av en ekstern trigger med M2M-token (`POST /api/11-12/{saksnummer}/opprett`). Personident hentes fra
-  arenaoppslag ved opprettelse, lagres på saken og brukes i all tilgangskontroll etterpå.
-- **Arenasaksnummeret er nøkkelen** i alle endepunkter: `/api/11-12/{saksnummer}/...`. Det er ikke en
-  personidentifikator, så det kan stå i URL.
+  Tilsvarer en behandling i behandlingsflyt og identifiseres utad med `behandlingId` (UUID). En arenasak kan ha
+  flere, men **bare én som ikke er `BESLUTTET`** (partiell unik indeks i databasen).
+  Opprettes av en ekstern trigger med M2M-token (`POST /api/11-12/{saksnummer}/opprett`). Finnes en åpen
+  behandling, svarer vi 200 med den. Nye vilkår for opprettelse legges i `Vurdering1112Service.sjekkKanOpprette`.
+  Personident hentes fra arenaoppslag ved opprettelse, lagres på behandlingen og brukes i all tilgangskontroll.
+- **Arenasaksnummer og behandlingId er nøkkelen** i endepunktene: `GET /api/11-12/{saksnummer}` lister
+  behandlingene, resten ligger under `/api/11-12/{saksnummer}/{behandlingId}/...`. Ingen av dem er
+  personidentifikatorer, så de kan stå i URL.
 - **Grunnlag og vurdering:** hvert skjema har en vurderingstabell og en grunnlagstabell. Grunnlaget peker på
   gjeldende vurdering med `aktiv = true`. Se skillen `ny-vurdering`.
 - **Vurderinger slettes eller endres aldri.** Ny vurdering: forrige grunnlag får `aktiv = false`, og ny vurdering og
@@ -77,19 +81,25 @@ konstruktøren.
   | `SENDT_TILBAKE` | veileder | ja | nei (409) |
   | `BESLUTTET` | ingen | nei (409) | nei (409) |
 
-  Lagret vilkårsvurdering sender saken til beslutter (`TIL_BESLUTNING`), også etter tilbakesending.
+  Lagret vilkårsvurdering sender saken til beslutter (`TIL_BESLUTNING`), også etter tilbakesending. Det samme gjør
+  lagret relevans som ikke er `JA` (`Relevans1112.erRelevant`): da skal vilkårene ikke vurderes. En tidligere
+  vilkårsvurdering gjøres inaktiv, så den verken besluttes eller teller i fire øyne, og `POST /vilkar` svarer 409
+  så lenge relevans ikke er `JA`.
 - **Vurdering:** `POST` på skjemaene krever rollen `SAKSBEHANDLER_OPPFOLGING` (veileder på Nav-kontoret, hentet fra
   aap-tilgang `/roller`). Uten rollen svarer vi 403.
-- **Beslutning:** `POST /api/11-12/{saksnummer}/beslutt` med `utfall` `GODKJENT` eller `SENDT_TILBAKE`.
+- **Beslutning:** `POST /api/11-12/{saksnummer}/{behandlingId}/beslutt` med `utfall` `GODKJENT` eller `SENDT_TILBAKE`.
   Tilbakesending krever kommentar. Som `FATTE_VEDTAK` i behandlingsflyt: krever rollen `BESLUTTER` (NAY, hentet fra
   aap-tilgang `/roller`), og beslutter kan ikke ha gjort noen av de aktive vurderingene selv (fire øyne).
   Beslutningene lagres i `beslutning`-tabellen, som bare får nye rader.
-- **Frontend utleder visning fra `GET /api/11-12/{saksnummer}`:** `handlinger.kanVurdere` og
+- **Frontend utleder visning fra `GET /api/11-12/{saksnummer}/{behandlingId}`:** `handlinger.kanVurdere` og
   `handlinger.kanBeslutte` er regnet ut for innlogget bruker ut fra status, rolle og fire øyne. Begge `false` betyr skrivebeskyttet visning.
   `tilbakesending` har beslutters kommentar når status er `SENDT_TILBAKE`. Legg nye regler i servicen og i
   `Handlinger`, ikke i frontend.
-- **Person i saken:** `GET /api/11-12/{saksnummer}` har `person` med fødselsnummer (lagret ved opprettelse) og navn
+- **Person i saken:** `GET /api/11-12/{saksnummer}` og `GET /api/11-12/{saksnummer}/{behandlingId}` har `person`
+  med fødselsnummer (lagret ved opprettelse, i oversikten fra nyeste behandling) og navn
   (fra PDL ved hvert oppslag, cachet i 15 minutter). Bare etter tilgangssjekk, aldri i svaret til triggeren.
+- **Vurdert av og besluttet av** i `sporing` har `ident`, `dato`, `ansattnavn` og `enhetsnavn`. Navn og enhet
+  slås opp ved hvert kall (cachet i én time) og er `null` når oppslaget feiler, eller når vurderingen er gjort av Kelvin.
 - **Automatiske vurderinger** lagres med `vurdert_av = VurdertAv.KELVIN`. Skjema 1 får `JA` automatisk ved
   opprettelse.
 - **Ikke bygd ennå** (se flyten i teamets skisse): oppgaver i oppgavekø, arkivering i
@@ -98,7 +108,7 @@ konstruktøren.
 ## Kommandoer
 
 ```bash
-./gradlew :app:test                                        # alle tester, trenger ikke Docker (~10 s)
+./gradlew :app:test                                        # alle tester, krever Docker (Testcontainers)
 ./gradlew :app:test --tests 'no.nav.aap.unntaksvurdering.AppTest'
 ./gradlew :app:compileKotlin                               # rask kompileringssjekk
 ./gradlew build                                            # bygger også app-all.jar for Dockerfile
@@ -107,7 +117,7 @@ docker-compose up -d postgres                              # alternativ: varig P
 DB_JDBC_URL='jdbc:postgresql://localhost:5440/postgres?user=postgres' ./gradlew :app:runTestApp
 ```
 
-`TestApp` (`app/src/test/kotlin/.../TestApp.kt`) bruker alltid fakes for aap-tilgang, PDL og Texas, og skriver ut
+`TestApp` (`app/src/test/kotlin/.../TestApp.kt`) bruker alltid fakes for aap-tilgang, PDL, NOM/Norg2 og Texas, og skriver ut
 et lokalt token ved oppstart. arenaoppslag er fake med mindre `INTEGRASJON_ARENAOPPSLAG_URL` er satt
 (f.eks. `http://localhost:8087` for arenaoppslag sin TestApp); da brukes den ekte gatewayen, og saksbehandlers
 token sendes videre uendret. Er `DB_JDBC_URL` satt, brukes den databasen; ellers startes Postgres med

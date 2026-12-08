@@ -23,6 +23,8 @@ import io.ktor.server.routing.routing
 import no.nav.aap.komponenter.server.auth.IdentityProvider
 import no.nav.aap.komponenter.server.authentication
 import no.nav.aap.unntaksvurdering.Metrics.prometheus
+import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
+import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGatewayImpl
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.arenaoppslag.arenaRoutes
@@ -52,6 +54,7 @@ fun main() {
             arenaoppslagGateway = ArenaoppslagGatewayImpl(),
             tilgangGateway = TilgangGatewayImpl(),
             pdlGateway = PdlGatewayImpl(),
+            ansattInfoGateway = AnsattInfoGatewayImpl(),
         )
     }).start(wait = true)
 }
@@ -61,6 +64,7 @@ fun Application.server(
     arenaoppslagGateway: ArenaoppslagGateway,
     tilgangGateway: TilgangGateway,
     pdlGateway: PdlGateway,
+    ansattInfoGateway: AnsattInfoGateway,
     texasHttpClient: HttpClient? = null,
 ) {
     Database.migrer(dataSource)
@@ -90,7 +94,7 @@ fun Application.server(
         authenticate(IdentityProvider.ENTRA_ID.value) {
             route("/api") {
                 arenaRoutes(arenaoppslagGateway, tilgangGateway)
-                vurdering1112Routes(vurdering1112Service, tilgangGateway, pdlGateway, AppConfig.tillatteTriggere())
+                vurdering1112Routes(vurdering1112Service, tilgangGateway, pdlGateway, ansattInfoGateway, AppConfig.tillatteTriggere())
             }
         }
     }
@@ -100,5 +104,6 @@ fun Application.server(
         arenaoppslagGateway.close()
         tilgangGateway.close()
         pdlGateway.close()
+        ansattInfoGateway.close()
     }
 }

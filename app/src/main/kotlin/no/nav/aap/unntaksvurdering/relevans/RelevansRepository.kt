@@ -22,7 +22,10 @@ enum class Relevans1112 {
     NEI_VURDERES_FOR_UFØRE,
 
     /** Nei, brukeren er avklart til arbeid og skal over på § 11-17 */
-    NEI_AVKLART_TIL_ARBEID,
+    NEI_AVKLART_TIL_ARBEID;
+
+    /** Bare ved [JA] skal vilkårene i 11-12 vurderes (skjema 2). */
+    val erRelevant: Boolean get() = this == JA
 }
 
 data class RelevansVurdering(

@@ -2,6 +2,7 @@ package no.nav.aap.unntaksvurdering.vurdering1112
 
 import no.nav.aap.unntaksvurdering.Personident
 import java.time.LocalDateTime
+import java.util.UUID
 
 /**
  * Arenasaksnummer på formatet `år-løpenummer`, f.eks. `2024-123`.
@@ -22,11 +23,11 @@ value class Arenasaksnummer private constructor(val verdi: String) {
  * Tilstanden til en 11-12-vurdering.
  *
  * ```
- * ÅPEN ──(vilkår lagret)──> TIL_BESLUTNING ──(godkjent)──> BESLUTTET
- *                              │      ▲
- *                 (sendt tilbake)     (nytt vilkår lagret)
- *                              ▼      │
- *                            SENDT_TILBAKE
+ * ÅPEN ──(vilkår lagret, eller relevans NEI)──> TIL_BESLUTNING ──(godkjent)──> BESLUTTET
+ *                                                │      ▲
+ *                                   (sendt tilbake)     (nytt vilkår lagret, eller relevans NEI)
+ *                                                ▼      │
+ *                                              SENDT_TILBAKE
  * ```
  */
 enum class Vurdering1112Status {
@@ -47,10 +48,14 @@ enum class Vurdering1112Status {
 }
 
 /**
- * Saken vi jobber på. Tilsvarer en behandling i behandlingsflyt: grunnlagene henger på denne.
+ * Én behandling av 11-12 på en arenasak. Tilsvarer en behandling i behandlingsflyt: grunnlagene henger på denne.
+ * En arenasak kan ha flere, men bare én som ikke er [Vurdering1112Status.BESLUTTET].
+ *
+ * [id] er intern nøkkel for fremmednøkler. [behandlingId] er det eneste som eksponeres utad.
  */
 data class Vurdering1112(
     val id: Long,
+    val behandlingId: UUID,
     val arenasaksnummer: Arenasaksnummer,
     val personident: Personident,
     val status: Vurdering1112Status,
