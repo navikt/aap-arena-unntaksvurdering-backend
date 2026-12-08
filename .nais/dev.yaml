@@ -64,6 +64,7 @@ spec:
     inbound:
       rules:
         - application: saksbehandling
+        - application: localauth # Lokal kjøring av saksbehandling mot dev. Ikke i prod
         - application: azure-token-generator # Ikke i prod
           namespace: nais
           cluster: dev-gcp
