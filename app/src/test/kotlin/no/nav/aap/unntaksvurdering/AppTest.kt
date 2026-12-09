@@ -207,42 +207,33 @@ class AppTest {
     }
 
     @Test
-    fun `relevans NEI sender saken rett til beslutter uten vilkårsvurdering`() = testApp { client, _ ->
+    fun `relevans NEI avslutter saken uten vilkårsvurdering og uten beslutter`() = testApp { client, dataSource ->
         val sak = client.opprettBehandling(sakMedTilgang)
         client.lagreRelevans(sak, "Z111111", relevans = "NEI_VURDERES_FOR_UFØRE")
 
-        assertThat(client.hentSak(sak).bodyAsText()).contains("\"status\":\"TIL_BESLUTNING\"")
-        assertThat(client.beslutt(sak, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.OK)
+        assertThat(client.hentSak(sak).bodyAsText()).contains("\"status\":\"AVSLUTTET\"")
+        assertThat(client.beslutt(sak, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.Conflict)
+        assertThat(client.lagreVilkår(sak, "Z111111", deltar = false, sluttdato = null).status)
+            .isEqualTo(HttpStatusCode.Conflict)
+        assertThat(dataSource.tell("SELECT COUNT(*) FROM beslutning")).isEqualTo(0)
+
+        // Avsluttet teller ikke som åpen behandling
+        assertThat(client.opprett(sakMedTilgang).status).isEqualTo(HttpStatusCode.Created)
     }
 
     @Test
-    fun `relevans NEI etter tilbakesending gjør vilkårsvurderingen inaktiv, så den ikke besluttes`() =
+    fun `relevans NEI etter tilbakesending gjør vilkårsvurderingen inaktiv og avslutter saken`() =
         testApp { client, dataSource ->
             val sak = client.opprettBehandling(sakMedTilgang)
             client.lagreVilkår(sak, "Z111111", deltar = false, sluttdato = null)
             client.beslutt(sak, "Z222222", "SENDT_TILBAKE", kommentar = "Ikke relevant")
             client.lagreRelevans(sak, "Z444444", relevans = "NEI_TILBAKE_I_ARBEID")
 
+            assertThat(client.hentSak(sak).bodyAsText()).contains("\"status\":\"AVSLUTTET\"")
             val vilkår = client.get("/api/11-12/$sak/vilkar") { bearerAuth(saksbehandlerToken()) }
             assertThat(vilkår.bodyAsText()).isEqualTo("""{"vurdering":null}""")
-
-            // Z111111 gjorde bare den inaktive vilkårsvurderingen, så fire øyne stopper ikke
-            assertThat(client.beslutt(sak, "Z111111", "GODKJENT").status).isEqualTo(HttpStatusCode.OK)
-            assertThat(dataSource.tell("SELECT COUNT(*) FROM vilkar_vurdering WHERE besluttet_av IS NOT NULL"))
-                .isEqualTo(0)
             assertThat(dataSource.tell("SELECT COUNT(*) FROM vilkar_vurdering")).isEqualTo(1)
         }
-
-    @Test
-    fun `vilkårsvurdering gir 409 når relevans ikke er JA`() = testApp { client, _ ->
-        val sak = client.opprettBehandling(sakMedTilgang)
-        client.lagreRelevans(sak, "Z111111", relevans = "NEI_AVKLART_TIL_ARBEID")
-        client.beslutt(sak, "Z222222", "SENDT_TILBAKE", kommentar = "Se på begrunnelsen")
-
-        val vilkår = client.lagreVilkår(sak, "Z111111", deltar = false, sluttdato = null)
-        assertThat(vilkår.status).isEqualTo(HttpStatusCode.Conflict)
-        assertThat(vilkår.bodyAsText()).contains("ikke er relevant")
-    }
 
     @Test
     fun `relevans JA holder saken hos veileder`() = testApp { client, _ ->

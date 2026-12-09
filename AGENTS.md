@@ -60,7 +60,7 @@ konstruktøren.
 
 - **11-12-vurdering** (`vurdering_11_12`): saken vi jobber på, knyttet til et arenasaksnummer (`år-løpenummer`).
   Tilsvarer en behandling i behandlingsflyt og identifiseres utad med `behandlingId` (UUID). En arenasak kan ha
-  flere, men **bare én som ikke er `BESLUTTET`** (partiell unik indeks i databasen).
+  flere, men **bare én som ikke er `BESLUTTET` eller `AVSLUTTET`** (partiell unik indeks i databasen).
   Opprettes av en ekstern trigger med M2M-token (`POST /api/11-12/{saksnummer}/opprett`). Finnes en åpen
   behandling, svarer vi 200 med den. Nye vilkår for opprettelse legges i `Vurdering1112Service.sjekkKanOpprette`.
   Personident hentes fra arenaoppslag ved opprettelse, lagres på behandlingen og brukes i all tilgangskontroll.
@@ -80,11 +80,12 @@ konstruktøren.
   | `TIL_BESLUTNING` | beslutter | nei (409) | ja |
   | `SENDT_TILBAKE` | veileder | ja | nei (409) |
   | `BESLUTTET` | ingen | nei (409) | nei (409) |
+  | `AVSLUTTET` | ingen | nei (409) | nei (409) |
 
-  Lagret vilkårsvurdering sender saken til beslutter (`TIL_BESLUTNING`), også etter tilbakesending. Det samme gjør
-  lagret relevans som ikke er `JA` (`Relevans1112.erRelevant`): da skal vilkårene ikke vurderes. En tidligere
-  vilkårsvurdering gjøres inaktiv, så den verken besluttes eller teller i fire øyne, og `POST /vilkar` svarer 409
-  så lenge relevans ikke er `JA`.
+  Lagret vilkårsvurdering sender saken til beslutter (`TIL_BESLUTNING`), også etter tilbakesending. Lagret relevans
+  som ikke er `JA` (`Relevans1112.erRelevant`) gir `AVSLUTTET`, også etter tilbakesending: vilkårene vurderes ikke,
+  og saken går ikke til beslutter (ingen rad i `beslutning`). En tidligere vilkårsvurdering gjøres inaktiv.
+  `BESLUTTET` og `AVSLUTTET` er avsluttede behandlinger (`erAvsluttet`), og saken kan da få en ny.
 - **Vurdering:** `POST` på skjemaene krever rollen `SAKSBEHANDLER_OPPFOLGING` (veileder på Nav-kontoret, hentet fra
   aap-tilgang `/roller`). Uten rollen svarer vi 403.
 - **Beslutning:** `POST /api/11-12/{saksnummer}/{behandlingId}/beslutt` med `utfall` `GODKJENT` eller `SENDT_TILBAKE`.

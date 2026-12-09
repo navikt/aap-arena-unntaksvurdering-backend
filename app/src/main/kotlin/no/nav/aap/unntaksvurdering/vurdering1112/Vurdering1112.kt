@@ -23,12 +23,14 @@ value class Arenasaksnummer private constructor(val verdi: String) {
  * Tilstanden til en 11-12-vurdering.
  *
  * ```
- * ÅPEN ──(vilkår lagret, eller relevans NEI)──> TIL_BESLUTNING ──(godkjent)──> BESLUTTET
- *                                                │      ▲
- *                                   (sendt tilbake)     (nytt vilkår lagret, eller relevans NEI)
- *                                                ▼      │
- *                                              SENDT_TILBAKE
+ * ÅPEN ──(vilkår lagret)──> TIL_BESLUTNING ──(godkjent)──> BESLUTTET
+ *                              │      ▲
+ *                 (sendt tilbake)     (nytt vilkår lagret)
+ *                              ▼      │
+ *                            SENDT_TILBAKE
  * ```
+ *
+ * Relevans NEI fra ÅPEN eller SENDT_TILBAKE går rett til AVSLUTTET, uten beslutter.
  */
 enum class Vurdering1112Status {
     /** Hos veileder. Vurderingene kan endres. */
@@ -41,15 +43,19 @@ enum class Vurdering1112Status {
     SENDT_TILBAKE,
 
     /** Godkjent av beslutter. Vurderingene er låst. */
-    BESLUTTET;
+    BESLUTTET,
+
+    /** Relevans NEI: vilkårene vurderes ikke, og saken går ikke til beslutter. Vurderingene er låst. */
+    AVSLUTTET;
 
     val kanVurderes: Boolean get() = this == ÅPEN || this == SENDT_TILBAKE
     val kanBesluttes: Boolean get() = this == TIL_BESLUTNING
+    val erAvsluttet: Boolean get() = this == BESLUTTET || this == AVSLUTTET
 }
 
 /**
  * Én behandling av 11-12 på en arenasak. Tilsvarer en behandling i behandlingsflyt: grunnlagene henger på denne.
- * En arenasak kan ha flere, men bare én som ikke er [Vurdering1112Status.BESLUTTET].
+ * En arenasak kan ha flere, men bare én som ikke er avsluttet ([Vurdering1112Status.erAvsluttet]).
  *
  * [id] er intern nøkkel for fremmednøkler. [behandlingId] er det eneste som eksponeres utad.
  */

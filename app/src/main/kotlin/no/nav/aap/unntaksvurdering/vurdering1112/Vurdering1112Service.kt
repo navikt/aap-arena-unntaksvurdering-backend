@@ -22,7 +22,6 @@ sealed interface OpprettResultat {
 sealed interface LagreResultat {
     data object Lagret : LagreResultat
     data class IkkeRedigerbar(val status: Vurdering1112Status) : LagreResultat
-    data class VilkårIkkeRelevant(val status: Vurdering1112Status) : LagreResultat
 }
 
 sealed interface BesluttResultat {
@@ -84,7 +83,7 @@ class Vurdering1112Service(
      * til saken i Arena) legges til her.
      */
     private suspend fun sjekkKanOpprette(arenasaksnummer: Arenasaksnummer): OpprettResultat? {
-        hentAlle(arenasaksnummer).firstOrNull { it.status != Vurdering1112Status.BESLUTTET }
+        hentAlle(arenasaksnummer).firstOrNull { !it.status.erAvsluttet }
             ?.let { return OpprettResultat.ÅpenBehandlingFinnes(it) }
         return null
     }
@@ -113,8 +112,8 @@ class Vurdering1112Service(
         }
 
     /**
-     * Er 11-12 ikke relevant, skal vilkårene ikke vurderes: en tidligere vilkårsvurdering gjøres inaktiv, så den
-     * ikke besluttes eller teller i fire øyne, og saken går rett til beslutter.
+     * Er 11-12 ikke relevant, skal vilkårene ikke vurderes og saken ikke til beslutter: en tidligere
+     * vilkårsvurdering gjøres inaktiv, og saken får [Vurdering1112Status.AVSLUTTET]. Gjelder også etter tilbakesending.
      */
     suspend fun lagreRelevans(vurdering1112: Vurdering1112, vurdering: RelevansVurdering): LagreResultat =
         database.transaksjon { con ->
@@ -125,24 +124,20 @@ class Vurdering1112Service(
             RelevansRepository(con).lagre(låst.id, vurdering)
             if (!vurdering.relevans.erRelevant) {
                 VilkarRepository(con).deaktiver(låst.id)
-                repository.oppdaterStatus(låst.id, Vurdering1112Status.TIL_BESLUTNING)
+                repository.oppdaterStatus(låst.id, Vurdering1112Status.AVSLUTTET)
             }
             LagreResultat.Lagret
         }
 
     /**
-     * Lagring av vilkårsvurderingen sender saken til beslutter, også etter en tilbakesending. Krever at gjeldende
-     * relevans er `JA`.
+     * Lagring av vilkårsvurderingen sender saken til beslutter, også etter en tilbakesending. Relevans er alltid `JA`
+     * her: NEI avslutter saken, så den ikke kan vurderes mer.
      */
     suspend fun lagreVilkår(vurdering1112: Vurdering1112, vurdering: VilkarVurdering): LagreResultat =
         database.transaksjon { con ->
             val repository = Vurdering1112Repository(con)
             val låst = repository.hentOgLås(vurdering1112.id)
             if (!låst.status.kanVurderes) return@transaksjon LagreResultat.IkkeRedigerbar(låst.status)
-
-            if (RelevansRepository(con).hentAktiv(låst.id)?.relevans?.erRelevant != true) {
-                return@transaksjon LagreResultat.VilkårIkkeRelevant(låst.status)
-            }
 
             VilkarRepository(con).lagre(låst.id, vurdering)
             repository.oppdaterStatus(låst.id, Vurdering1112Status.TIL_BESLUTNING)

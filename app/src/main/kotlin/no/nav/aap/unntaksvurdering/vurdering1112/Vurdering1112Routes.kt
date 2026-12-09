@@ -294,10 +294,6 @@ private suspend fun RoutingContext.svarPåLagring(
     grunnlag: suspend () -> Any,
 ) = when (resultat) {
     LagreResultat.Lagret -> call.respond(HttpStatusCode.Created, grunnlag())
-    is LagreResultat.VilkårIkkeRelevant -> call.respond(
-        HttpStatusCode.Conflict,
-        KonfliktResponse("Vilkårene skal ikke vurderes når 11-12 ikke er relevant", resultat.status),
-    )
     is LagreResultat.IkkeRedigerbar -> call.respond(
         HttpStatusCode.Conflict,
         KonfliktResponse("Vurderingene kan ikke endres mens saken har status ${resultat.status}", resultat.status),
