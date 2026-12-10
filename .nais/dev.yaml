@@ -71,6 +71,7 @@ spec:
     outbound:
       rules:
         - application: tilgang
+        - application: oppgave
         - application: logging
           namespace: nais-system
         - application: nom-api
@@ -87,6 +88,10 @@ spec:
       value: http://tilgang
     - name: INTEGRASJON_TILGANG_SCOPE
       value: api://dev-gcp.aap.tilgang/.default
+    - name: INTEGRASJON_OPPGAVE_URL
+      value: http://oppgave
+    - name: INTEGRASJON_OPPGAVE_SCOPE
+      value: api://dev-gcp.aap.oppgave/.default
     - name: INTEGRASJON_ARENAOPPSLAG_URL
       value: https://arenaoppslag.dev-fss-pub.nais.io
     - name: INTEGRASJON_ARENAOPPSLAG_SCOPE

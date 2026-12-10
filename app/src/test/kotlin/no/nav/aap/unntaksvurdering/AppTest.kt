@@ -28,10 +28,18 @@ import no.nav.aap.tilgang.Rolle
 import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
 import no.nav.aap.unntaksvurdering.ansatt.AnsattNavnOgEnhet
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
+import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
+import no.nav.aap.unntaksvurdering.oppgave.OppgaveIkkeOppdatertException
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112OppdatertHendelse
 import no.nav.aap.unntaksvurdering.pdl.Navn
 import no.nav.aap.unntaksvurdering.pdl.PdlGateway
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
 import no.nav.aap.unntaksvurdering.vurdering1112.Arenasaksnummer
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.AVSLUTTET
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.BESLUTTET
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.SENDT_TILBAKE
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.TIL_BESLUTNING
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.ÅPEN
 import org.assertj.core.api.Assertions.assertThat
 import org.postgresql.ds.PGSimpleDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -88,6 +96,17 @@ class AppTest {
         override fun close() {}
     }
 
+    private val oppgavehendelser = mutableListOf<Vurdering1112OppdatertHendelse>()
+    private var oppgaveErNede = false
+    private val oppgaveGateway = object : OppgaveGateway {
+        override suspend fun oppdater(hendelse: Vurdering1112OppdatertHendelse) {
+            if (oppgaveErNede) throw OppgaveIkkeOppdatertException("aap-oppgave svarer ikke")
+            oppgavehendelser += hendelse
+        }
+
+        override fun close() {}
+    }
+
     private val texasKlient = HttpClient(MockEngine {
         respond("""{"active":true}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
     }) {
@@ -102,7 +121,9 @@ class AppTest {
 
     private fun testApp(test: suspend ApplicationTestBuilder.(HttpClient, DataSource) -> Unit) = testApplication {
         val dataSource = nyDatabase()
-        application { server(dataSource, arenaoppslagGateway, tilgangGateway, pdlGateway, ansattInfoGateway, texasKlient) }
+        application {
+            server(dataSource, arenaoppslagGateway, tilgangGateway, pdlGateway, ansattInfoGateway, oppgaveGateway, texasKlient)
+        }
         val client = createClient { install(ContentNegotiation) { jackson() } }
         test(client, dataSource)
     }
@@ -416,6 +437,84 @@ class AppTest {
     @Test
     fun `gir 401 uten token`() = testApp { client, _ ->
         assertThat(client.get("/api/11-12/$sakMedTilgang").status).isEqualTo(HttpStatusCode.Unauthorized)
+    }
+
+    @Test
+    fun `oppgave får hendelse ved opprettelse, når behandlingen sendes til beslutter og når den godkjennes`() =
+        testApp { client, _ ->
+            val behandling = client.opprettBehandling(sakMedTilgang)
+            client.opprett(sakMedTilgang)
+            client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+            client.beslutt(behandling, "Z222222", "GODKJENT")
+
+            assertThat(oppgavehendelser.map { it.status }).containsExactly(ÅPEN, TIL_BESLUTNING, BESLUTTET)
+            val (opprettet, tilBeslutning, besluttet) = oppgavehendelser
+            assertThat(opprettet.referanse.toString()).isEqualTo(behandling.substringAfter('/'))
+            assertThat(opprettet.arenasaksnummer).isEqualTo(sakMedTilgang)
+            assertThat(opprettet.personIdent).isEqualTo(fnrMedTilgang)
+            assertThat(opprettet.sendtTilBeslutningAv).isNull()
+            assertThat(opprettet.vurdertAv).isEmpty()
+
+            assertThat(tilBeslutning.sendtTilBeslutningAv).isEqualTo("Z111111")
+            assertThat(tilBeslutning.sendtTilBeslutningTidspunkt).isNotNull()
+            assertThat(tilBeslutning.vurdertAv).containsExactly("Z111111")
+            assertThat(besluttet.vurdertAv).containsExactly("Z111111")
+        }
+
+    @Test
+    fun `oppgave får retur fra beslutter, og den som sender behandlingen til beslutter igjen`() = testApp { client, _ ->
+        val behandling = client.opprettBehandling(sakMedTilgang)
+        client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+        client.beslutt(behandling, "Z222222", "SENDT_TILBAKE", kommentar = "Mangler kilder")
+        client.lagreVilkår(behandling, "Z444444", deltar = false, sluttdato = null)
+
+        assertThat(oppgavehendelser.map { it.status }).containsExactly(ÅPEN, TIL_BESLUTNING, SENDT_TILBAKE, TIL_BESLUTNING)
+        val sendtTilbake = oppgavehendelser[2]
+        assertThat(sendtTilbake.sendtTilBeslutningAv).isEqualTo("Z111111")
+        assertThat(sendtTilbake.retur?.beslutter).isEqualTo("Z222222")
+        assertThat(sendtTilbake.retur?.begrunnelse).isEqualTo("Mangler kilder")
+
+        // Den nye vilkårsvurderingen erstatter den fra Z111111, så bare Z444444 kan ikke beslutte
+        val tilBeslutningIgjen = oppgavehendelser[3]
+        assertThat(tilBeslutningIgjen.sendtTilBeslutningAv).isEqualTo("Z444444")
+        assertThat(tilBeslutningIgjen.retur).isNull()
+        assertThat(tilBeslutningIgjen.vurdertAv).containsExactly("Z444444")
+    }
+
+    @Test
+    fun `relevans NEI gir AVSLUTTET til oppgave, uten noen som har sendt til beslutter`() = testApp { client, _ ->
+        val behandling = client.opprettBehandling(sakMedTilgang)
+        client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+        client.beslutt(behandling, "Z222222", "SENDT_TILBAKE", kommentar = "Ikke relevant")
+        client.lagreRelevans(behandling, "Z444444", relevans = "NEI_TILBAKE_I_ARBEID")
+
+        assertThat(oppgavehendelser.map { it.status }).containsExactly(ÅPEN, TIL_BESLUTNING, SENDT_TILBAKE, AVSLUTTET)
+        val avsluttet = oppgavehendelser.last()
+        assertThat(avsluttet.sendtTilBeslutningAv).isNull()
+        assertThat(avsluttet.retur).isNull()
+        assertThat(avsluttet.vurdertAv).containsExactly("Z444444")
+    }
+
+    @Test
+    fun `ingenting lagres når oppgave ikke svarer, og saksbehandler får 503`() = testApp { client, dataSource ->
+        val behandling = client.opprettBehandling(sakMedTilgang)
+        oppgaveErNede = true
+
+        val vilkår = client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+        assertThat(vilkår.status).isEqualTo(HttpStatusCode.ServiceUnavailable)
+        assertThat(vilkår.bodyAsText()).contains("Endringen er ikke lagret")
+        assertThat(dataSource.tell("SELECT COUNT(*) FROM vilkar_vurdering")).isEqualTo(0)
+
+        val relevans = client.lagreRelevans(behandling, "Z111111", relevans = "NEI_TILBAKE_I_ARBEID")
+        assertThat(relevans.status).isEqualTo(HttpStatusCode.ServiceUnavailable)
+        assertThat(dataSource.tell("SELECT COUNT(*) FROM relevans_vurdering")).isEqualTo(1)
+
+        val opprett = client.opprett(sakUtenTilgang)
+        assertThat(opprett.status).isEqualTo(HttpStatusCode.ServiceUnavailable)
+        assertThat(dataSource.tell("SELECT COUNT(*) FROM vurdering_11_12 WHERE arenasaksnummer = '$sakUtenTilgang'"))
+            .isEqualTo(0)
+
+        assertThat(client.hentBehandling(behandling).bodyAsText()).contains("\"status\":\"ÅPEN\"")
     }
 
     private suspend fun HttpClient.hentSak(saksnummer: String, navIdent: String = "Z999999") =
