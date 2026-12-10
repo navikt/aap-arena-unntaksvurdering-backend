@@ -17,7 +17,7 @@ object AuditLog {
     fun logVurdering(saksbehandlerIdent: String, brukerFnr: String, saksnummer: String) {
         logMessage(
             message = "Vurderte § 11-12 for sak $saksnummer",
-            type = "write",
+            type = "create",
             saksbehandlerIdent = saksbehandlerIdent,
             brukerFnr = brukerFnr,
         )
@@ -26,7 +26,7 @@ object AuditLog {
     fun logBeslutting(saksbehandlerIdent: String, brukerFnr: String, saksnummer: String) {
         logMessage(
             message = "Besluttet § 11-12 for sak $saksnummer",
-            type = "write",
+            type = "create",
             saksbehandlerIdent = saksbehandlerIdent,
             brukerFnr = brukerFnr,
         )
