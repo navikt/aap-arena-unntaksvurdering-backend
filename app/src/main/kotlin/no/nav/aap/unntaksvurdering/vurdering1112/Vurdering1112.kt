@@ -45,7 +45,7 @@ enum class Vurdering1112Status {
     /** Godkjent av beslutter. Vurderingene er låst. */
     BESLUTTET,
 
-    /** Relevans NEI: vilkårene vurderes ikke, og saken går ikke til beslutter. Vurderingene er låst. */
+    /** Relevans NEI: vilkårene vurderes ikke, og behandlingen går ikke til beslutter. Vurderingene er låst. */
     AVSLUTTET;
 
     val kanVurderes: Boolean get() = this == ÅPEN || this == SENDT_TILBAKE

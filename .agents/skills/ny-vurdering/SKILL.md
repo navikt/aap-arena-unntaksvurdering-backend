@@ -43,11 +43,11 @@ Hvert skjema har to tabeller: `<skjema>_vurdering` og `<skjema>_grunnlag`. Domen
    `hentAktiv`, `lagre` og `beslutt` som i `RelevansRepository`. Enum lagres som `name` i `VARCHAR`.
    - Bare `?`-parametere. Ingen strengkonkatenering av input i SQL.
    - `getBoolean`/`getInt` gir `false`/`0` for `NULL`; bruk `wasNull()` når kolonnen kan være tom.
-3. **Service:** legg `hent<Skjema>` og `lagre<Skjema>` i `Vurdering1112Service`. `lagre` må låse saken med
+3. **Service:** legg `hent<Skjema>` og `lagre<Skjema>` i `Vurdering1112Service`. `lagre` må låse behandlingen med
    `hentOgLås` og avvise med `LagreResultat.IkkeRedigerbar` når `!status.kanVurderes`. Ta skjemaet med i `godkjenn`
    og i `vurdertAv` (fire øyne). Påvirker skjemaet status, gjør det i samme transaksjon.
 4. **Ruter** i `Vurdering1112Routes.kt`: `GET /api/11-12/{saksnummer}/<skjema>` gir `{ vurdering: ... | null }`,
-   `POST` lagrer og krever `harVeilederrolle`. Begge går gjennom `medTilgangTilSak`. Valider request (lengde, avhengige felt) og svar 400 før
+   `POST` lagrer og krever `harVeilederrolle`. Begge går gjennom `medTilgangTilBehandling`. Valider request (lengde, avhengige felt) og svar 400 før
    tilgangssjekken. Map til DTO; returner aldri domeneklassen.
 5. **Tester** i `AppTest` (se skillen `testing`), bare det som gir verdi over tid:
    - ny vurdering deaktiverer den forrige uten å slette den (tell rader i databasen)

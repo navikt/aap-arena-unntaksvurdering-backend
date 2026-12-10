@@ -110,7 +110,7 @@ private data class DevSakDto(val behandlingId: String, val arenasaksnummer: Stri
 private fun Vurdering1112.tilDevDto() = DevSakDto(behandlingId.toString(), arenasaksnummer.verdi, status.name)
 
 /**
- * Tre saker i ulike tilstander. Lages bare når de ikke finnes fra før, så det går fint med varig database
+ * Tre arenasaker med hver sin behandling i ulike tilstander. Lages bare når de ikke finnes fra før, så det går fint med varig database
  * fra docker-compose.
  */
 private suspend fun opprettTestsaker(service: Vurdering1112Service) {

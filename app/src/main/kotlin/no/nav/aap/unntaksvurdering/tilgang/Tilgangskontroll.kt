@@ -40,7 +40,7 @@ suspend fun RoutingContext.medTilgangTilPerson(
  * skille «ikke opprettet» fra «ingen tilgang». Det betyr at alle med gyldig saksbehandlertoken kan se om en
  * behandling finnes hos oss, men ikke noe mer.
  */
-suspend fun RoutingContext.medTilgangTilSak(
+suspend fun RoutingContext.medTilgangTilBehandling(
     arenasaksnummer: String?,
     behandlingId: String?,
     vurdering1112Service: Vurdering1112Service,
@@ -57,7 +57,7 @@ suspend fun RoutingContext.medTilgangTilSak(
     }
 
     val vurdering1112 = vurdering1112Service.hent(id)?.takeIf { it.arenasaksnummer == saksnummer }
-        ?: return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen 11-12-vurdering med behandlingId på saken")
+        ?: return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen behandling med behandlingId på saken")
 
     if (!harSaksbehandlerTilgang(vurdering1112.personident, tilgangGateway)) return
     block(vurdering1112)
@@ -65,7 +65,7 @@ suspend fun RoutingContext.medTilgangTilSak(
 
 /**
  * Henter alle behandlinger på arenasaken og sjekker tilgang til personen saken tilhører. [block] kjøres bare når
- * saksbehandler har tilgang. Ingen behandlinger gir 404, som i [medTilgangTilSak].
+ * saksbehandler har tilgang. Ingen behandlinger gir 404, som i [medTilgangTilBehandling].
  */
 suspend fun RoutingContext.medTilgangTilArenasak(
     arenasaksnummer: String?,
@@ -82,7 +82,7 @@ suspend fun RoutingContext.medTilgangTilArenasak(
 
     val behandlinger = vurdering1112Service.hentAlle(saksnummer)
     if (behandlinger.isEmpty()) {
-        return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen 11-12-vurdering for saken")
+        return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen behandling for saken")
     }
 
     // En arenasak tilhører én person. Ulike identer på behandlingene er samme person med nytt nummer, så vi sjekker
