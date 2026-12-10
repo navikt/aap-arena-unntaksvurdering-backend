@@ -24,11 +24,16 @@ import no.nav.aap.unntaksvurdering.ansatt.AnsattNavnOgEnhet
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.database.Database
+import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
+import no.nav.aap.unntaksvurdering.oppgave.OppgaveGatewayImpl
+import no.nav.aap.unntaksvurdering.oppgave.OppgaveIkkeOppdatertException
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112OppdatertHendelse
 import no.nav.aap.unntaksvurdering.pdl.Navn
 import no.nav.aap.unntaksvurdering.pdl.PdlGateway
 import no.nav.aap.unntaksvurdering.plugins.svarFeil
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
 import no.nav.aap.unntaksvurdering.vurdering1112.Arenasaksnummer
+import org.slf4j.LoggerFactory
 import org.testcontainers.postgresql.PostgreSQLContainer
 import io.ktor.server.application.Application
 import io.ktor.server.response.respond
@@ -51,8 +56,8 @@ private const val TESTSAK_TIL_BESLUTNING = "2024-102"
 private const val TESTSAK_SENDT_TILBAKE = "2024-103"
 
 /**
- * Kjører appen lokalt med fakes for aap-tilgang, PDL, NOM/Norg2 og Texas. arenaoppslag er fake med mindre
- * INTEGRASJON_ARENAOPPSLAG_URL er satt.
+ * Kjører appen lokalt med fakes for aap-tilgang, PDL, NOM/Norg2 og Texas. arenaoppslag og oppgave er fake med mindre
+ * INTEGRASJON_ARENAOPPSLAG_URL eller INTEGRASJON_OPPGAVE_URL er satt.
  *
  * Database:
  * - DB_JDBC_URL satt: bruker den (f.eks. Postgres fra docker-compose.yml)
@@ -68,11 +73,21 @@ fun main() {
 
     val dataSource = Database.opprettDataSource(DbConfig(jdbcUrl))
     val arenaoppslagGateway = arenaoppslagGateway()
+    val oppgaveGateway = oppgaveGateway()
 
     // Egen service mot samme database, bare for testsakene og dev-endepunktet
     Database.migrer(dataSource)
-    val vurdering1112Service = Vurdering1112Service(Database(dataSource), arenaoppslagGateway)
-    runBlocking { opprettTestsaker(vurdering1112Service) }
+    val vurdering1112Service = Vurdering1112Service(Database(dataSource), arenaoppslagGateway, oppgaveGateway)
+    runBlocking {
+        try {
+            opprettTestsaker(vurdering1112Service)
+        } catch (e: OppgaveIkkeOppdatertException) {
+            throw IllegalStateException(
+                "aap-oppgave svarer ikke på ${System.getenv("INTEGRASJON_OPPGAVE_URL")}. Start oppgave sin TestApp først.",
+                e,
+            )
+        }
+    }
 
     embeddedServer(Netty, port = 8089) {
         server(
@@ -81,6 +96,7 @@ fun main() {
             tilgangGateway = LokaleFakes.tilgang,
             pdlGateway = LokaleFakes.pdl,
             ansattInfoGateway = LokaleFakes.ansattInfo,
+            oppgaveGateway = oppgaveGateway,
             texasHttpClient = LokaleFakes.texas,
         )
         devRoutes(vurdering1112Service)
@@ -164,6 +180,26 @@ private fun arenaoppslagGateway(): ArenaoppslagGateway {
     return ArenaoppslagGatewayImpl(tokenProvider = videresendToken, m2mTokenProvider = lokaltM2mToken)
 }
 
+/**
+ * Fake som standard. Med INTEGRASJON_OPPGAVE_URL satt (f.eks. http://localhost:8084 for oppgave sin TestApp) kalles
+ * en lokalt kjørende oppgave med den ekte gatewayen.
+ */
+private fun oppgaveGateway(): OppgaveGateway {
+    val url = System.getenv("INTEGRASJON_OPPGAVE_URL")?.takeIf { it.isNotBlank() }
+    if (url == null) {
+        return LokaleFakes.oppgave
+    }
+    if (System.getenv("INTEGRASJON_OPPGAVE_SCOPE").isNullOrBlank()) {
+        System.setProperty("INTEGRASJON_OPPGAVE_SCOPE", "api://local.aap.oppgave/.default")
+    }
+    // Texas i oppgave sin TestApp godtar alle token, men endepunktet krever app-rollen i tokenet
+    val lokaltM2mToken = object : TokenProvider {
+        override fun getToken(scope: String?, currentToken: OidcToken?) =
+            OidcToken(m2mToken(roller = listOf("oppdater-arena-1112-oppgaver")))
+    }
+    return OppgaveGatewayImpl(tokenProvider = lokaltM2mToken)
+}
+
 private fun startPostgresMedTestcontainers(): String {
     val postgres = PostgreSQLContainer("postgres:17").apply { start() }
     return "${postgres.jdbcUrl}&user=${postgres.username}&password=${postgres.password}"
@@ -174,9 +210,9 @@ private fun saksbehandlerToken(navIdent: String) = lokaltToken(
 )
 
 // M2M-token: sub og oid er like, og idtyp er "app"
-private fun m2mToken() = lokaltToken(
+private fun m2mToken(roller: List<String> = emptyList()) = lokaltToken(
     JWTClaimsSet.Builder().subject("lokal-app").claim("oid", "lokal-app").claim("idtyp", "app")
-        .claim("azp_name", LOKAL_TRIGGER)
+        .claim("azp_name", LOKAL_TRIGGER).claim("roles", roller)
 )
 
 private fun lokaltToken(claims: JWTClaimsSet.Builder): String =
@@ -251,6 +287,15 @@ private object LokaleFakes {
             SAK_UTEN_TILGANG -> Personident.fraString(FNR_UTEN_TILGANG)
             else -> Personident.fraString(FNR_MED_TILGANG)
         }
+
+        override fun close() {}
+    }
+
+    val oppgave = object : OppgaveGateway {
+        private val logger = LoggerFactory.getLogger("LokalOppgave")
+
+        override suspend fun oppdater(hendelse: Vurdering1112OppdatertHendelse) =
+            logger.info("Fake oppgave mottok {} for behandling {}", hendelse.status, hendelse.referanse)
 
         override fun close() {}
     }

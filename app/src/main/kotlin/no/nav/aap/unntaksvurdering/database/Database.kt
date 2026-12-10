@@ -26,7 +26,7 @@ class Database(private val dataSource: DataSource) {
     /**
      * Kjører [block] i én transaksjon. Committer når blokken fullfører, ruller tilbake ved exception.
      */
-    suspend fun <T> transaksjon(block: (Connection) -> T): T = withContext(dbDispatcher) {
+    suspend fun <T> transaksjon(block: suspend (Connection) -> T): T = withContext(dbDispatcher) {
         dataSource.connection.use { connection ->
             connection.autoCommit = false
             try {
