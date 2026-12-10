@@ -22,7 +22,6 @@ sealed interface OpprettResultat {
 sealed interface LagreResultat {
     data object Lagret : LagreResultat
     data class IkkeRedigerbar(val status: Vurdering1112Status) : LagreResultat
-    data class VilkårIkkeRelevant(val status: Vurdering1112Status) : LagreResultat
 }
 
 sealed interface BesluttResultat {
@@ -32,7 +31,7 @@ sealed interface BesluttResultat {
 }
 
 /**
- * Hva innlogget bruker kan gjøre på saken nå. Regnes ut her, så frontend ikke trenger å kjenne reglene.
+ * Hva innlogget bruker kan gjøre på behandlingen nå. Regnes ut her, så frontend ikke trenger å kjenne reglene.
  */
 data class Handlinger(val kanVurdere: Boolean, val kanBeslutte: Boolean)
 
@@ -73,7 +72,7 @@ class Vurdering1112Service(
             }
             OpprettResultat.Opprettet(requireNotNull(hent(behandlingId)))
         } catch (e: SQLException) {
-            // To samtidige kall for samme sak: databasen stopper det ene, og vi svarer med den som ble laget
+            // To samtidige kall for samme arenasak: databasen stopper det ene, og vi svarer med den som ble laget
             if (e.sqlState != UNIK_CONSTRAINT_BRUDD) throw e
             requireNotNull(sjekkKanOpprette(arenasaksnummer))
         }
@@ -84,7 +83,7 @@ class Vurdering1112Service(
      * til saken i Arena) legges til her.
      */
     private suspend fun sjekkKanOpprette(arenasaksnummer: Arenasaksnummer): OpprettResultat? {
-        hentAlle(arenasaksnummer).firstOrNull { it.status != Vurdering1112Status.BESLUTTET }
+        hentAlle(arenasaksnummer).firstOrNull { !it.status.erAvsluttet }
             ?.let { return OpprettResultat.ÅpenBehandlingFinnes(it) }
         return null
     }
@@ -96,7 +95,7 @@ class Vurdering1112Service(
         database.transaksjon { con -> VilkarRepository(con).hentAktiv(vurdering1112.id) }
 
     /**
-     * Siste tilbakesending fra beslutter, når saken er sendt tilbake. Ellers `null`.
+     * Siste tilbakesending fra beslutter, når behandlingen er sendt tilbake. Ellers `null`.
      */
     suspend fun hentTilbakesending(vurdering1112: Vurdering1112): Beslutning? =
         if (vurdering1112.status != Vurdering1112Status.SENDT_TILBAKE) null
@@ -113,8 +112,8 @@ class Vurdering1112Service(
         }
 
     /**
-     * Er 11-12 ikke relevant, skal vilkårene ikke vurderes: en tidligere vilkårsvurdering gjøres inaktiv, så den
-     * ikke besluttes eller teller i fire øyne, og saken går rett til beslutter.
+     * Er 11-12 ikke relevant, skal vilkårene ikke vurderes og behandlingen ikke til beslutter: en tidligere
+     * vilkårsvurdering gjøres inaktiv, og behandlingen får [Vurdering1112Status.AVSLUTTET]. Gjelder også etter tilbakesending.
      */
     suspend fun lagreRelevans(vurdering1112: Vurdering1112, vurdering: RelevansVurdering): LagreResultat =
         database.transaksjon { con ->
@@ -125,24 +124,20 @@ class Vurdering1112Service(
             RelevansRepository(con).lagre(låst.id, vurdering)
             if (!vurdering.relevans.erRelevant) {
                 VilkarRepository(con).deaktiver(låst.id)
-                repository.oppdaterStatus(låst.id, Vurdering1112Status.TIL_BESLUTNING)
+                repository.oppdaterStatus(låst.id, Vurdering1112Status.AVSLUTTET)
             }
             LagreResultat.Lagret
         }
 
     /**
-     * Lagring av vilkårsvurderingen sender saken til beslutter, også etter en tilbakesending. Krever at gjeldende
-     * relevans er `JA`.
+     * Lagring av vilkårsvurderingen sender behandlingen til beslutter, også etter en tilbakesending. Relevans er alltid `JA`
+     * her: NEI avslutter behandlingen, så den ikke kan vurderes mer.
      */
     suspend fun lagreVilkår(vurdering1112: Vurdering1112, vurdering: VilkarVurdering): LagreResultat =
         database.transaksjon { con ->
             val repository = Vurdering1112Repository(con)
             val låst = repository.hentOgLås(vurdering1112.id)
             if (!låst.status.kanVurderes) return@transaksjon LagreResultat.IkkeRedigerbar(låst.status)
-
-            if (RelevansRepository(con).hentAktiv(låst.id)?.relevans?.erRelevant != true) {
-                return@transaksjon LagreResultat.VilkårIkkeRelevant(låst.status)
-            }
 
             VilkarRepository(con).lagre(låst.id, vurdering)
             repository.oppdaterStatus(låst.id, Vurdering1112Status.TIL_BESLUTNING)
@@ -169,7 +164,7 @@ class Vurdering1112Service(
 
     /**
      * Beslutter sender tilbake til veileder med kommentar. Vurderingene blir ikke besluttet, og veileder må lagre
-     * ny vilkårsvurdering før saken kan besluttes igjen.
+     * ny vilkårsvurdering før behandlingen kan besluttes igjen.
      */
     suspend fun sendTilbake(vurdering1112: Vurdering1112, beslutter: String, kommentar: String): BesluttResultat =
         database.transaksjon { con ->
@@ -184,7 +179,7 @@ class Vurdering1112Service(
         }
 
     /**
-     * Låser saken og returnerer et avslag, eller `null` hvis beslutter kan gå videre.
+     * Låser behandlingen og returnerer et avslag, eller `null` hvis beslutter kan gå videre.
      */
     private fun sjekkKanBeslutte(con: Connection, vurdering1112Id: Long, beslutter: String): BesluttResultat? {
         val låst = Vurdering1112Repository(con).hentOgLås(vurdering1112Id)

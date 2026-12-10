@@ -19,7 +19,7 @@ import no.nav.aap.unntaksvurdering.relevans.RelevansVurdering
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
 import no.nav.aap.unntaksvurdering.tilgang.medTilgangForTrigger
 import no.nav.aap.unntaksvurdering.tilgang.medTilgangTilArenasak
-import no.nav.aap.unntaksvurdering.tilgang.medTilgangTilSak
+import no.nav.aap.unntaksvurdering.tilgang.medTilgangTilBehandling
 import no.nav.aap.unntaksvurdering.vilkar.BegrunnelseTilBrev
 import no.nav.aap.unntaksvurdering.vilkar.VilkarVurdering
 import java.time.LocalDate
@@ -33,11 +33,11 @@ data class Vurdering1112Dto(
     val arenasaksnummer: String,
     val status: Vurdering1112Status,
     val opprettetTid: LocalDateTime,
-    /** Personen saken gjelder. Bare satt for saksbehandlere som har tilgang til personen. */
+    /** Personen behandlingen gjelder. Bare satt for saksbehandlere som har tilgang til personen. */
     val person: PersonDto?,
     /** Hva innlogget bruker kan gjøre nå. `false` på begge betyr skrivebeskyttet visning. */
     val handlinger: HandlingerDto?,
-    /** Satt når beslutter har sendt saken tilbake. */
+    /** Satt når beslutter har sendt behandlingen tilbake. */
     val tilbakesending: TilbakesendingDto?,
 )
 
@@ -164,7 +164,7 @@ fun Route.vurdering1112Routes(
         route("/{behandlingId}") {
             get {
                 medBehandling(vurdering1112Service, tilgangGateway) { vurdering1112 ->
-                    svarMedSak(vurdering1112, vurdering1112Service, tilgangGateway, pdlGateway)
+                    svarMedBehandling(vurdering1112, vurdering1112Service, tilgangGateway, pdlGateway)
                 }
             }
 
@@ -217,7 +217,7 @@ fun Route.vurdering1112Routes(
             post("/beslutt") {
                 val request = call.receive<BesluttRequest>()
                 if (!request.erGyldig()) {
-                    return@post call.svarFeil(HttpStatusCode.BadRequest, "Kommentar er påkrevd når saken sendes tilbake")
+                    return@post call.svarFeil(HttpStatusCode.BadRequest, "Kommentar er påkrevd når behandlingen sendes tilbake")
                 }
                 val kommentar = request.kommentar?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -233,8 +233,8 @@ fun Route.vurdering1112Routes(
                             vurdering1112Service.sendTilbake(vurdering1112, beslutter, requireNotNull(kommentar))
                     }
                     when (resultat) {
-                        // Svarer med saken slik den er nå, så frontend får ny status og nye handlinger
-                        BesluttResultat.Utført -> svarMedSak(
+                        // Svarer med behandlingen slik den er nå, så frontend får ny status og nye handlinger
+                        BesluttResultat.Utført -> svarMedBehandling(
                             requireNotNull(vurdering1112Service.hent(vurdering1112.behandlingId)),
                             vurdering1112Service,
                             tilgangGateway,
@@ -242,7 +242,7 @@ fun Route.vurdering1112Routes(
                         )
                         is BesluttResultat.IkkeTilBeslutning -> call.respond(
                             HttpStatusCode.Conflict,
-                            KonfliktResponse("Saken er ikke klar til beslutning", resultat.status),
+                            KonfliktResponse("Behandlingen er ikke klar til beslutning", resultat.status),
                         )
                         BesluttResultat.SammeSomVurderte ->
                             call.svarFeil(HttpStatusCode.Forbidden, "Du kan ikke beslutte en vurdering du har gjort selv")
@@ -257,7 +257,7 @@ private suspend fun RoutingContext.medBehandling(
     vurdering1112Service: Vurdering1112Service,
     tilgangGateway: TilgangGateway,
     block: suspend RoutingContext.(Vurdering1112) -> Unit,
-) = medTilgangTilSak(
+) = medTilgangTilBehandling(
     call.parameters["saksnummer"], call.parameters["behandlingId"], vurdering1112Service, tilgangGateway, block,
 )
 
@@ -268,7 +268,7 @@ private suspend fun RoutingContext.harVeilederrolle(tilgangGateway: TilgangGatew
 private const val UGYLDIG_SAKSNUMMER = "Saksnummer må ha formatet år-løpenummer"
 private const val MANGLER_VEILEDERROLLE = "Krever veilederrollen (saksbehandler oppfølging)"
 
-private suspend fun RoutingContext.svarMedSak(
+private suspend fun RoutingContext.svarMedBehandling(
     vurdering1112: Vurdering1112,
     vurdering1112Service: Vurdering1112Service,
     tilgangGateway: TilgangGateway,
@@ -287,20 +287,16 @@ private suspend fun hentPerson(vurdering1112: Vurdering1112, pdlGateway: PdlGate
 )
 
 /**
- * Svarer 201 med [grunnlag] slik det er etter lagring, eller 409 når saken ikke kan endres.
+ * Svarer 201 med [grunnlag] slik det er etter lagring, eller 409 når behandlingen ikke kan endres.
  */
 private suspend fun RoutingContext.svarPåLagring(
     resultat: LagreResultat,
     grunnlag: suspend () -> Any,
 ) = when (resultat) {
     LagreResultat.Lagret -> call.respond(HttpStatusCode.Created, grunnlag())
-    is LagreResultat.VilkårIkkeRelevant -> call.respond(
-        HttpStatusCode.Conflict,
-        KonfliktResponse("Vilkårene skal ikke vurderes når 11-12 ikke er relevant", resultat.status),
-    )
     is LagreResultat.IkkeRedigerbar -> call.respond(
         HttpStatusCode.Conflict,
-        KonfliktResponse("Vurderingene kan ikke endres mens saken har status ${resultat.status}", resultat.status),
+        KonfliktResponse("Vurderingene kan ikke endres mens behandlingen har status ${resultat.status}", resultat.status),
     )
 }
 

@@ -45,22 +45,35 @@ app/src/main/kotlin/no/nav/aap/unntaksvurdering/
   arenaoppslag/          Gateway og rute mot aap-arenaoppslag
   pdl/                   PdlGateway: alle folkeregisteridenter til en person
   ansatt/                AnsattInfoGateway: navn (NOM) og enhet (Norg2) for vurdert av og besluttet av
-  vurdering1112/         11-12-vurderingen (saken): domene, repository, service, alle /api/11-12-ruter
+  vurdering1112/         behandlingen av 11-12: domene, repository, service, alle /api/11-12-ruter
   relevans/              Skjema 1: grunnlag og vurdering for om 11-12 er relevant
   vilkar/                Skjema 2: grunnlag og vurdering for vilkårene i 11-12
 .nais/                   dev.yaml og prod.yaml, ett komplett manifest per miljø
 .github/workflows/       pr.yml, release.yml (aap-workflows)
 ```
 
-Nytt skjema får en egen pakke med repository (`relevans/` er malen). Ruter og service for 11-12-vurderingen ligger i
+Nytt skjema får en egen pakke med repository (`relevans/` er malen). Ruter og service for behandlingen ligger i
 `vurdering1112/`. `App.kt` kobler sammen. Det finnes ingen dependency injection; send avhengigheter inn i
 konstruktøren.
 
 ## Domenet
 
-- **11-12-vurdering** (`vurdering_11_12`): saken vi jobber på, knyttet til et arenasaksnummer (`år-løpenummer`).
-  Tilsvarer en behandling i behandlingsflyt og identifiseres utad med `behandlingId` (UUID). En arenasak kan ha
-  flere, men **bare én som ikke er `BESLUTTET`** (partiell unik indeks i databasen).
+### Begreper
+
+- **Sak:** en arenasak, identifisert med arenasaksnummer (`år-løpenummer`). Saken følger brukeren og lever i
+  Arena. Vi oppretter, endrer og eier aldri saker.
+- **Behandling:** behandlingen av en 11-12-vurdering på en sak, altså oppgaven veileder og beslutter jobber med.
+  Den ligger i tabellen `vurdering_11_12` og typen `Vurdering1112`, og identifiseres utad med `behandlingId`.
+- **Vurdering:** svaret på ett skjema i en behandling (relevans eller vilkår). Se `ny-vurdering`.
+
+Bruk «sak» bare om arenasaken og «behandling» om det vi behandler her. Det gjelder i kode, meldinger, tester og
+dokumentasjon.
+
+### Regler
+
+- **Behandling** (`vurdering_11_12`): knyttet til en sak med arenasaksnummer.
+  Tilsvarer en behandling i behandlingsflyt og identifiseres utad med `behandlingId` (UUID). En sak kan ha
+  flere, men **bare én som ikke er `BESLUTTET` eller `AVSLUTTET`** (partiell unik indeks i databasen).
   Opprettes av en ekstern trigger med M2M-token (`POST /api/11-12/{saksnummer}/opprett`). Finnes en åpen
   behandling, svarer vi 200 med den. Nye vilkår for opprettelse legges i `Vurdering1112Service.sjekkKanOpprette`.
   Personident hentes fra arenaoppslag ved opprettelse, lagres på behandlingen og brukes i all tilgangskontroll.
@@ -72,7 +85,7 @@ konstruktøren.
 - **Vurderinger slettes eller endres aldri.** Ny vurdering: forrige grunnlag får `aktiv = false`, og ny vurdering og
   nytt aktivt grunnlag settes inn i samme transaksjon. Eneste unntak er at `besluttet_av`/`besluttet_tid` settes
   én gang.
-- **Status og regler** (håndheves i `Vurdering1112Service`, som låser saksraden med `FOR UPDATE` før sjekken):
+- **Status og regler** (håndheves i `Vurdering1112Service`, som låser behandlingsraden med `FOR UPDATE` før sjekken):
 
   | Status | Hos | Vurderinger kan endres | Kan besluttes |
   |---|---|---|---|
@@ -80,11 +93,12 @@ konstruktøren.
   | `TIL_BESLUTNING` | beslutter | nei (409) | ja |
   | `SENDT_TILBAKE` | veileder | ja | nei (409) |
   | `BESLUTTET` | ingen | nei (409) | nei (409) |
+  | `AVSLUTTET` | ingen | nei (409) | nei (409) |
 
-  Lagret vilkårsvurdering sender saken til beslutter (`TIL_BESLUTNING`), også etter tilbakesending. Det samme gjør
-  lagret relevans som ikke er `JA` (`Relevans1112.erRelevant`): da skal vilkårene ikke vurderes. En tidligere
-  vilkårsvurdering gjøres inaktiv, så den verken besluttes eller teller i fire øyne, og `POST /vilkar` svarer 409
-  så lenge relevans ikke er `JA`.
+  Lagret vilkårsvurdering sender behandlingen til beslutter (`TIL_BESLUTNING`), også etter tilbakesending. Lagret relevans
+  som ikke er `JA` (`Relevans1112.erRelevant`) gir `AVSLUTTET`, også etter tilbakesending: vilkårene vurderes ikke,
+  og behandlingen går ikke til beslutter (ingen rad i `beslutning`). En tidligere vilkårsvurdering gjøres inaktiv.
+  `BESLUTTET` og `AVSLUTTET` er avsluttede behandlinger (`erAvsluttet`), og saken kan da få en ny behandling.
 - **Vurdering:** `POST` på skjemaene krever rollen `SAKSBEHANDLER_OPPFOLGING` (veileder på Nav-kontoret, hentet fra
   aap-tilgang `/roller`). Uten rollen svarer vi 403.
 - **Beslutning:** `POST /api/11-12/{saksnummer}/{behandlingId}/beslutt` med `utfall` `GODKJENT` eller `SENDT_TILBAKE`.
@@ -95,7 +109,7 @@ konstruktøren.
   `handlinger.kanBeslutte` er regnet ut for innlogget bruker ut fra status, rolle og fire øyne. Begge `false` betyr skrivebeskyttet visning.
   `tilbakesending` har beslutters kommentar når status er `SENDT_TILBAKE`. Legg nye regler i servicen og i
   `Handlinger`, ikke i frontend.
-- **Person i saken:** `GET /api/11-12/{saksnummer}` og `GET /api/11-12/{saksnummer}/{behandlingId}` har `person`
+- **Person i behandlingen:** `GET /api/11-12/{saksnummer}` og `GET /api/11-12/{saksnummer}/{behandlingId}` har `person`
   med fødselsnummer (lagret ved opprettelse, i oversikten fra nyeste behandling) og navn
   (fra PDL ved hvert oppslag, cachet i 15 minutter). Bare etter tilgangssjekk, aldri i svaret til triggeren.
 - **Vurdert av og besluttet av** i `sporing` har `ident`, `dato`, `ansattnavn` og `enhetsnavn`. Navn og enhet
@@ -126,9 +140,9 @@ Testcontainers. IntelliJ-konfigurasjonene ligger i `.run/`: `TestApp (med testco
 `docker-compose up postgres` først. Alle krever Docker.
 
 Bare i `TestApp`, aldri i prod (koden ligger i testkildene):
-- **Testsaker** opprettes ved oppstart hvis de ikke finnes: `2024-101` (`ÅPEN`), `2024-102` (`TIL_BESLUTNING`) og
+- **Testbehandlinger** opprettes ved oppstart hvis de ikke finnes: `2024-101` (`ÅPEN`), `2024-102` (`TIL_BESLUTNING`) og
   `2024-103` (`SENDT_TILBAKE`). Veileder er `Z999999` og beslutter `Z888888`, som tokenene som skrives ut.
-- **Dev-endepunkt** uten token: `POST localhost:8089/dev/11-12/{saksnummer}/opprett` oppretter en ny sak, som triggeren ellers gjør.
+- **Dev-endepunkt** uten token: `POST localhost:8089/dev/11-12/{saksnummer}/opprett` oppretter en ny behandling, som triggeren ellers gjør.
 - Legg ikke dev-endepunkter eller testdata i `app/src/main`.
 
 ## Kjerneregler
@@ -140,7 +154,7 @@ Bare i `TestApp`, aldri i prod (koden ligger i testkildene):
 - **SQL:** rå JDBC med `PreparedStatement` og `?`-parametere. Aldri bygg SQL med strengkonkatenering av input.
   Ingen ORM.
 - **Migrasjoner:** én ny fil per endring, `V<n>__beskrivelse.sql`. Endre aldri en migrasjon som er deployet.
-- **Tilgang:** alle `/api/11-12`-ruter for saksbehandlere går gjennom `medTilgangTilSak`, trigger-ruter gjennom
+- **Tilgang:** alle `/api/11-12`-ruter for saksbehandlere går gjennom `medTilgangTilBehandling`, trigger-ruter gjennom
   `medTilgangForTrigger`, og ruter med personident i body gjennom `medTilgangTilPerson`. Saksbehandlerrutene avviser
   M2M-token og spør aap-tilgang med saksbehandlers token. Ikke hopp over dem, heller ikke for lesing.
 - **Personidentifikator** (fødselsnummer, d-nummer) skal aldri stå i URL. Bruk `POST` med identen i JSON-body.
@@ -154,7 +168,7 @@ Bare i `TestApp`, aldri i prod (koden ligger i testkildene):
 - **Domeneobjekter returneres ikke direkte.** Map til en DTO i rutefilen.
 - **Alle svar fra `/api` og `/dev` er JSON,** også feil og `POST`. Frontend forventer det. Feil sendes med
   `call.svarFeil(status, melding)` (`{"melding": ...}`), aldri `call.respond(HttpStatusCode.X)` uten body. Lagring
-  svarer med oppdatert grunnlag, beslutning med saken. 401, 404 og 405 som Ktor lager selv, gjøres om til JSON i
+  svarer med oppdatert grunnlag, beslutning med behandlingen. 401, 404 og 405 som Ktor lager selv, gjøres om til JSON i
   `plugins/StatusPages.kt`. Bare `/actuator/*` svarer med tekst.
 - **Utgående kall:** lag en gateway med et grensesnitt (`XxxGateway`) og en impl (`XxxGatewayImpl`). Bruk
   `AzureOBOTokenProvider` når saksbehandler er kjent, `AzureM2MTokenProvider` bare for kall uten bruker. Unntak: PDL

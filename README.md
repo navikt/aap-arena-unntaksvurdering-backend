@@ -98,6 +98,15 @@ curl -XPOST localhost:8089/dev/11-12/2024-200/opprett
 Kjører du [aap-saksbehandling](https://github.com/navikt/aap-saksbehandling) lokalt, kan du bytte mellom veileder og
 beslutter med «Bytt bruker». Rollene følger gruppene i det lokale tokenet.
 
+### Opprette behandling i dev
+
+Skriptet henter M2M-token fra azure-token-generator og kaller `/opprett`, slik triggeren gjør. Krever naisdevice, og
+saken må finnes i arenaoppslag i dev:
+
+```bash
+./scripts/opprett-dev-behandling.sh 2024-101
+```
+
 ## Deploy
 
 `release.yml` kjører ved push til `main` og kan også startes manuelt fra GitHub Actions. Den deployer til dev-gcp.
