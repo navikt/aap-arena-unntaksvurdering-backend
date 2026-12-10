@@ -19,6 +19,7 @@ import no.nav.aap.unntaksvurdering.relevans.RelevansVurdering
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
 import no.nav.aap.unntaksvurdering.tilgang.medTilgangForTrigger
 import no.nav.aap.unntaksvurdering.tilgang.medTilgangTilArenasak
+import no.nav.aap.unntaksvurdering.utils.AuditLog
 import no.nav.aap.unntaksvurdering.tilgang.medTilgangTilBehandling
 import no.nav.aap.unntaksvurdering.vilkar.BegrunnelseTilBrev
 import no.nav.aap.unntaksvurdering.vilkar.VilkarVurdering
@@ -165,6 +166,11 @@ fun Route.vurdering1112Routes(
             get {
                 medBehandling(vurdering1112Service, tilgangGateway) { vurdering1112 ->
                     svarMedBehandling(vurdering1112, vurdering1112Service, tilgangGateway, pdlGateway)
+                    AuditLog.logÅpnetSak(
+                        saksbehandlerIdent = call.bruker().ident,
+                        brukerFnr = vurdering1112.personident.verdi,
+                        saksnummer = vurdering1112.arenasaksnummer.verdi
+                    )
                 }
             }
 
@@ -211,6 +217,11 @@ fun Route.vurdering1112Routes(
                     svarPåLagring(vurdering1112Service.lagreVilkår(vurdering1112, vurdering)) {
                         VilkarGrunnlagDto(vurdering1112Service.hentVilkår(vurdering1112)?.tilDto(ansattInfoGateway))
                     }
+                    AuditLog.logVurdering(
+                        saksbehandlerIdent = call.bruker().ident,
+                        brukerFnr = vurdering1112.personident.verdi,
+                        saksnummer = vurdering1112.arenasaksnummer.verdi,
+                    )
                 }
             }
 
@@ -234,12 +245,19 @@ fun Route.vurdering1112Routes(
                     }
                     when (resultat) {
                         // Svarer med behandlingen slik den er nå, så frontend får ny status og nye handlinger
-                        BesluttResultat.Utført -> svarMedBehandling(
-                            requireNotNull(vurdering1112Service.hent(vurdering1112.behandlingId)),
-                            vurdering1112Service,
-                            tilgangGateway,
-                            pdlGateway,
-                        )
+                        BesluttResultat.Utført -> {
+                            svarMedBehandling(
+                                requireNotNull(vurdering1112Service.hent(vurdering1112.behandlingId)),
+                                vurdering1112Service,
+                                tilgangGateway,
+                                pdlGateway,
+                            )
+                            AuditLog.logBeslutting(
+                                saksbehandlerIdent = beslutter,
+                                brukerFnr = vurdering1112.personident.verdi,
+                                saksnummer = vurdering1112.arenasaksnummer.verdi,
+                            )
+                        }
                         is BesluttResultat.IkkeTilBeslutning -> call.respond(
                             HttpStatusCode.Conflict,
                             KonfliktResponse("Behandlingen er ikke klar til beslutning", resultat.status),
