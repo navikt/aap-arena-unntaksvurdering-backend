@@ -17,6 +17,17 @@
         <appender-ref ref="pretty"/>
     </logger>
 
+    <!-- I Nais går audit-log til nais.audit. Lokalt skriver vi til konsollen med tydelig tag. -->
+    <appender name="audit-log" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%cyan(%d{HH:mm:ss.SSS}) %gray([%thread]) %boldRed([AUDIT]) %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <logger name="audit-log" level="INFO" additivity="false">
+        <appender-ref ref="audit-log"/>
+    </logger>
+
     <logger name="io.netty" level="INFO"/>
     <logger name="org.testcontainers" level="INFO"/>
     <logger name="com.zaxxer.hikari" level="INFO"/>
