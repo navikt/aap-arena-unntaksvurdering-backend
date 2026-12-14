@@ -45,6 +45,7 @@ app/src/main/kotlin/no/nav/aap/unntaksvurdering/
   arenaoppslag/          Gateway og rute mot aap-arenaoppslag
   pdl/                   PdlGateway: alle folkeregisteridenter til en person
   ansatt/                AnsattInfoGateway: navn (NOM) og enhet (Norg2) for vurdert av og besluttet av
+  oppgave/               OppgaveGateway: sender statusendringer til aap-oppgave
   vurdering1112/         behandlingen av 11-12: domene, repository, service, alle /api/11-12-ruter
   relevans/              Skjema 1: grunnlag og vurdering for om 11-12 er relevant
   vilkar/                Skjema 2: grunnlag og vurdering for vilkårene i 11-12
@@ -116,8 +117,15 @@ dokumentasjon.
   slås opp ved hvert kall (cachet i én time) og er `null` når oppslaget feiler, eller når vurderingen er gjort av Kelvin.
 - **Automatiske vurderinger** lagres med `vurdert_av = VurdertAv.KELVIN`. Skjema 1 får `JA` automatisk ved
   opprettelse.
-- **Ikke bygd ennå** (se flyten i teamets skisse): oppgaver i oppgavekø, arkivering i
-  Joark, vedtak i Arena og brevbestilling.
+- **Oppgaver:** hver statusendring (opprettelse, til beslutter, sendt tilbake, besluttet, avsluttet) sendes som
+  `Vurdering1112OppdatertHendelse` til aap-oppgave (`POST /oppdater-arena-1112-oppgaver`, M2M-token med app-rollen
+  `oppdater-arena-1112-oppgaver`). `Vurdering1112Service.oppdaterOppgave` kalles som siste steg i transaksjonen som
+  lagrer, mens behandlingen er låst. Kallet har 3 sekunders tidsavbrudd, så en treg aap-oppgave ikke holder alle
+  connections. Feiler kallet, rulles endringen tilbake og klienten får 503. Kontrakten er
+  kopiert inn i `oppgave/` til aap-oppgave publiserer den. Ny status hos oss må legges til i
+  `Vurdering1112Oppgavestatus` og i kontrakten i aap-oppgave. Transaksjonell outbox kan erstatte det synkrone kallet
+  senere.
+- **Ikke bygd ennå** (se flyten i teamets skisse): arkivering i Joark, vedtak i Arena og brevbestilling.
 
 ## Kommandoer
 
@@ -134,9 +142,12 @@ DB_JDBC_URL='jdbc:postgresql://localhost:5440/postgres?user=postgres' ./gradlew 
 `TestApp` (`app/src/test/kotlin/.../TestApp.kt`) bruker alltid fakes for aap-tilgang, PDL, NOM/Norg2 og Texas, og skriver ut
 et lokalt token ved oppstart. arenaoppslag er fake med mindre `INTEGRASJON_ARENAOPPSLAG_URL` er satt
 (f.eks. `http://localhost:8087` for arenaoppslag sin TestApp); da brukes den ekte gatewayen, og saksbehandlers
-token sendes videre uendret. Er `DB_JDBC_URL` satt, brukes den databasen; ellers startes Postgres med
+token sendes videre uendret. På samme måte er oppgave fake (logger hendelsene) med mindre `INTEGRASJON_OPPGAVE_URL`
+er satt (f.eks. `http://localhost:8084` for oppgave sin TestApp); da sendes et lokalt M2M-token med app-rollen, og
+TestApp stopper med en tydelig feil hvis oppgave ikke svarer når testbehandlingene opprettes.
+Er `DB_JDBC_URL` satt, brukes den databasen; ellers startes Postgres med
 Testcontainers. IntelliJ-konfigurasjonene ligger i `.run/`: `TestApp (med testcontainers)`,
-`TestApp (med docker-compose)` og `TestApp (mot lokal arenaoppslag)`. Docker-compose-varianten starter
+`TestApp (med docker-compose)`, `TestApp (mot lokal arenaoppslag)` og `TestApp (mot lokal oppgave)`. Docker-compose-varianten starter
 `docker-compose up postgres` først. Alle krever Docker.
 
 Bare i `TestApp`, aldri i prod (koden ligger i testkildene):

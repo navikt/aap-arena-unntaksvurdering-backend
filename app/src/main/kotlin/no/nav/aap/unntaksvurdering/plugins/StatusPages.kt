@@ -8,6 +8,7 @@ import io.ktor.server.application.install
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respond
+import no.nav.aap.unntaksvurdering.oppgave.OppgaveIkkeOppdatertException
 import org.slf4j.LoggerFactory
 
 private val logger = LoggerFactory.getLogger("StatusPages")
@@ -27,6 +28,14 @@ fun Application.statusPages() {
                     // Logger ikke meldingen, den kan inneholde request-body med fødselsnummer
                     logger.info("Ugyldig request: {}", cause.javaClass.simpleName)
                     call.svarFeil(HttpStatusCode.BadRequest, "Ugyldig request")
+                }
+
+                is OppgaveIkkeOppdatertException -> {
+                    logger.error("Kunne ikke oppdatere oppgave, endringen er rullet tilbake", cause)
+                    call.svarFeil(
+                        HttpStatusCode.ServiceUnavailable,
+                        "Kunne ikke oppdatere oppgave. Endringen er ikke lagret, prøv igjen.",
+                    )
                 }
 
                 else -> {

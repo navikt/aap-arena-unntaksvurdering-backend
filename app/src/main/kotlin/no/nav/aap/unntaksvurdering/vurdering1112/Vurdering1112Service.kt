@@ -3,6 +3,10 @@ package no.nav.aap.unntaksvurdering.vurdering1112
 import no.nav.aap.tilgang.Rolle
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.database.Database
+import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112OppdatertHendelse
+import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Retur
+import no.nav.aap.unntaksvurdering.oppgave.tilOppgavestatus
 import no.nav.aap.unntaksvurdering.relevans.Relevans1112
 import no.nav.aap.unntaksvurdering.relevans.RelevansRepository
 import no.nav.aap.unntaksvurdering.relevans.RelevansVurdering
@@ -38,9 +42,16 @@ data class Handlinger(val kanVurdere: Boolean, val kanBeslutte: Boolean)
 // SQLState i Postgres for brudd på unik-constraint
 private const val UNIK_CONSTRAINT_BRUDD = "23505"
 
+private val HAR_VÆRT_TIL_BESLUTNING = setOf(
+    Vurdering1112Status.TIL_BESLUTNING,
+    Vurdering1112Status.SENDT_TILBAKE,
+    Vurdering1112Status.BESLUTTET,
+)
+
 class Vurdering1112Service(
     private val database: Database,
     private val arenaoppslagGateway: ArenaoppslagGateway,
+    private val oppgaveGateway: OppgaveGateway,
 ) {
     suspend fun hent(behandlingId: UUID): Vurdering1112? =
         database.transaksjon { con -> Vurdering1112Repository(con).hent(behandlingId) }
@@ -64,10 +75,12 @@ class Vurdering1112Service(
                 val nå = LocalDateTime.now()
                 val repository = Vurdering1112Repository(con)
                 val behandlingId = repository.opprett(arenasaksnummer, personident, nå)
+                val id = requireNotNull(repository.hent(behandlingId)).id
                 RelevansRepository(con).lagre(
-                    requireNotNull(repository.hent(behandlingId)).id,
+                    id,
                     RelevansVurdering(Relevans1112.JA, begrunnelse = null, Sporing(VurdertAv.KELVIN, nå)),
                 )
+                oppdaterOppgave(con, id)
                 behandlingId
             }
             OpprettResultat.Opprettet(requireNotNull(hent(behandlingId)))
@@ -125,6 +138,7 @@ class Vurdering1112Service(
             if (!vurdering.relevans.erRelevant) {
                 VilkarRepository(con).deaktiver(låst.id)
                 repository.oppdaterStatus(låst.id, Vurdering1112Status.AVSLUTTET)
+                oppdaterOppgave(con, låst.id)
             }
             LagreResultat.Lagret
         }
@@ -141,6 +155,7 @@ class Vurdering1112Service(
 
             VilkarRepository(con).lagre(låst.id, vurdering)
             repository.oppdaterStatus(låst.id, Vurdering1112Status.TIL_BESLUTNING)
+            oppdaterOppgave(con, låst.id)
             LagreResultat.Lagret
         }
 
@@ -159,6 +174,7 @@ class Vurdering1112Service(
                 Beslutning(Beslutningsutfall.GODKJENT, kommentar = null, besluttetAv = beslutter, tidspunkt = nå),
             )
             Vurdering1112Repository(con).oppdaterStatus(vurdering1112.id, Vurdering1112Status.BESLUTTET)
+            oppdaterOppgave(con, vurdering1112.id)
             BesluttResultat.Utført
         }
 
@@ -175,8 +191,40 @@ class Vurdering1112Service(
                 Beslutning(Beslutningsutfall.SENDT_TILBAKE, kommentar, beslutter, LocalDateTime.now()),
             )
             Vurdering1112Repository(con).oppdaterStatus(vurdering1112.id, Vurdering1112Status.SENDT_TILBAKE)
+            oppdaterOppgave(con, vurdering1112.id)
             BesluttResultat.Utført
         }
+
+    /**
+     * Sender tilstanden etter endringen til aap-oppgave som siste steg i transaksjonen. Feiler kallet, rulles
+     * endringen tilbake, så behandlingen og oppgaven ikke kommer i utakt. Behandlingen er låst til vi er ferdige, så
+     * hendelsene for samme behandling kommer i riktig rekkefølge.
+     */
+    private suspend fun oppdaterOppgave(con: Connection, vurdering1112Id: Long) {
+        oppgaveGateway.oppdater(lagOppgavehendelse(con, vurdering1112Id))
+    }
+
+    private fun lagOppgavehendelse(con: Connection, vurdering1112Id: Long): Vurdering1112OppdatertHendelse {
+        val vurdering1112 = Vurdering1112Repository(con).hentOgLås(vurdering1112Id)
+        // Bare lagret vilkårsvurdering sender behandlingen til beslutter. Relevans NEI avslutter den uten beslutter.
+        val sendtTilBeslutning = VilkarRepository(con).hentAktiv(vurdering1112Id)?.sporing
+            ?.takeIf { vurdering1112.status in HAR_VÆRT_TIL_BESLUTNING }
+        val retur = if (vurdering1112.status != Vurdering1112Status.SENDT_TILBAKE) null
+        else BeslutningRepository(con).hentSiste(vurdering1112Id)
+            ?.let { Vurdering1112Retur(it.besluttetAv, it.kommentar, it.tidspunkt) }
+
+        return Vurdering1112OppdatertHendelse(
+            referanse = vurdering1112.behandlingId,
+            arenasaksnummer = vurdering1112.arenasaksnummer.verdi,
+            personIdent = vurdering1112.personident.verdi,
+            opprettetTidspunkt = vurdering1112.opprettetTid,
+            status = vurdering1112.status.tilOppgavestatus(),
+            sendtTilBeslutningAv = sendtTilBeslutning?.vurdertAv,
+            sendtTilBeslutningTidspunkt = sendtTilBeslutning?.opprettetTid,
+            retur = retur,
+            vurdertAv = vurdertAv(con, vurdering1112Id).sorted(),
+        )
+    }
 
     /**
      * Låser behandlingen og returnerer et avslag, eller `null` hvis beslutter kan gå videre.
