@@ -28,6 +28,8 @@ import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGatewayImpl
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.arenaoppslag.arenaRoutes
+import no.nav.aap.unntaksvurdering.arkivering.DokarkivGateway
+import no.nav.aap.unntaksvurdering.arkivering.DokarkivGatewayImpl
 import no.nav.aap.unntaksvurdering.database.Database
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGatewayImpl
@@ -57,6 +59,7 @@ fun main() {
             tilgangGateway = TilgangGatewayImpl(),
             pdlGateway = PdlGatewayImpl(),
             ansattInfoGateway = AnsattInfoGatewayImpl(),
+            dokarkivGateway = DokarkivGatewayImpl(),
             oppgaveGateway = OppgaveGatewayImpl(),
         )
     }).start(wait = true)
@@ -68,6 +71,7 @@ fun Application.server(
     tilgangGateway: TilgangGateway,
     pdlGateway: PdlGateway,
     ansattInfoGateway: AnsattInfoGateway,
+    dokarkivGateway: DokarkivGateway,
     oppgaveGateway: OppgaveGateway,
     texasHttpClient: HttpClient? = null,
 ) {
@@ -91,7 +95,7 @@ fun Application.server(
 
     authentication(listOf(IdentityProvider.ENTRA_ID), texasHttpClient)
 
-    val vurdering1112Service = Vurdering1112Service(database, arenaoppslagGateway, oppgaveGateway)
+    val vurdering1112Service = Vurdering1112Service(database, arenaoppslagGateway, pdlGateway, ansattInfoGateway, dokarkivGateway, oppgaveGateway)
 
     routing {
         actuator()
@@ -109,6 +113,7 @@ fun Application.server(
         tilgangGateway.close()
         pdlGateway.close()
         ansattInfoGateway.close()
+        dokarkivGateway.close()
         oppgaveGateway.close()
     }
 }

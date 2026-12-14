@@ -1,17 +1,25 @@
 package no.nav.aap.unntaksvurdering.vurdering1112
 
+import kotlinx.coroutines.CancellationException
+import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.OidcToken
 import no.nav.aap.tilgang.Rolle
+import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
+import no.nav.aap.unntaksvurdering.arkivering.DokarkivGateway
+import no.nav.aap.unntaksvurdering.arkivering.arkiver
+import no.nav.aap.unntaksvurdering.arkivering.lagArkivdokument
 import no.nav.aap.unntaksvurdering.database.Database
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112OppdatertHendelse
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Retur
 import no.nav.aap.unntaksvurdering.oppgave.tilOppgavestatus
+import no.nav.aap.unntaksvurdering.pdl.PdlGateway
 import no.nav.aap.unntaksvurdering.relevans.Relevans1112
 import no.nav.aap.unntaksvurdering.relevans.RelevansRepository
 import no.nav.aap.unntaksvurdering.relevans.RelevansVurdering
 import no.nav.aap.unntaksvurdering.vilkar.VilkarRepository
 import no.nav.aap.unntaksvurdering.vilkar.VilkarVurdering
+import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.SQLException
 import java.time.LocalDateTime
@@ -32,12 +40,23 @@ sealed interface BesluttResultat {
     data object Utført : BesluttResultat
     data class IkkeTilBeslutning(val status: Vurdering1112Status) : BesluttResultat
     data object SammeSomVurderte : BesluttResultat
+
+    /** Behandlingen mangler Arenas sakId (opprettet før den ble lagret), så den kan ikke journalføres på saken. */
+    data object ManglerArenaSakId : BesluttResultat
+
+    /** Navn eller enhet for en ansatt kunne ikke hentes. Dokumentet skal ikke arkiveres uten hvem som gjorde hva. */
+    data object ManglerAnsattinfo : BesluttResultat
+
+    /** Journalføringen feilet. Ingenting er lagret, og beslutter kan prøve igjen. */
+    data object ArkiveringFeilet : BesluttResultat
 }
 
 /**
  * Hva innlogget bruker kan gjøre på behandlingen nå. Regnes ut her, så frontend ikke trenger å kjenne reglene.
  */
 data class Handlinger(val kanVurdere: Boolean, val kanBeslutte: Boolean)
+
+private val logger = LoggerFactory.getLogger(Vurdering1112Service::class.java)
 
 // SQLState i Postgres for brudd på unik-constraint
 private const val UNIK_CONSTRAINT_BRUDD = "23505"
@@ -51,6 +70,9 @@ private val HAR_VÆRT_TIL_BESLUTNING = setOf(
 class Vurdering1112Service(
     private val database: Database,
     private val arenaoppslagGateway: ArenaoppslagGateway,
+    private val pdlGateway: PdlGateway,
+    private val ansattInfoGateway: AnsattInfoGateway,
+    private val dokarkivGateway: DokarkivGateway,
     private val oppgaveGateway: OppgaveGateway,
 ) {
     suspend fun hent(behandlingId: UUID): Vurdering1112? =
@@ -67,14 +89,14 @@ class Vurdering1112Service(
         sjekkKanOpprette(arenasaksnummer)?.let { return it }
 
         // Hentes før transaksjonen, så vi ikke holder en connection mens vi venter på arenaoppslag
-        val personident = arenaoppslagGateway.hentPersonidentForSak(arenasaksnummer)
+        val arenaSak = arenaoppslagGateway.hentSak(arenasaksnummer)
             ?: return OpprettResultat.SakFinnesIkkeIArena
 
         return try {
             val behandlingId = database.transaksjon { con ->
                 val nå = LocalDateTime.now()
                 val repository = Vurdering1112Repository(con)
-                val behandlingId = repository.opprett(arenasaksnummer, personident, nå)
+                val behandlingId = repository.opprett(arenasaksnummer, arenaSak.personident, arenaSak.sakId, nå)
                 val id = requireNotNull(repository.hent(behandlingId)).id
                 RelevansRepository(con).lagre(
                     id,
@@ -161,12 +183,45 @@ class Vurdering1112Service(
 
     /**
      * Beslutter godkjenner de aktive vurderingene. Rollen sjekkes i ruten; her sjekkes tilstand og fire øyne.
+     *
+     * De aktive vurderingene journalføres i Joark (PDF/A og JSON) før beslutningen lagres, i samme transaksjon.
+     * Feiler journalføringen, rulles alt tilbake og beslutter kan prøve igjen. Feiler lagringen etter at Joark har
+     * svart, stopper duplikatkontrollen på behandlingId en dobbel journalpost ved neste forsøk.
      */
-    suspend fun godkjenn(vurdering1112: Vurdering1112, beslutter: String): BesluttResultat =
-        database.transaksjon { con ->
-            sjekkKanBeslutte(con, vurdering1112.id, beslutter)?.let { return@transaksjon it }
+    suspend fun godkjenn(vurdering1112: Vurdering1112, beslutter: String, token: OidcToken): BesluttResultat {
+        // Oppslag før transaksjonen, så vi ikke holder en connection mens vi venter på PDL, NOM og Norg2
+        val identer = database.transaksjon { con -> vurdertAv(con, vurdering1112.id) } + beslutter
+        val ansatte = identer.mapNotNull { ident -> ansattInfoGateway.hentNavnOgEnhet(ident)?.let { ident to it } }.toMap()
+        val brukerNavn = pdlGateway.hentNavn(vurdering1112.personident)?.fulltNavn
+
+        return database.transaksjon { con ->
+            val låst = Vurdering1112Repository(con).hentOgLås(vurdering1112.id)
+            sjekkKanBeslutte(con, låst, beslutter)?.let { return@transaksjon it }
+            val arenaSakId = låst.arenaSakId ?: return@transaksjon BesluttResultat.ManglerArenaSakId
 
             val nå = LocalDateTime.now()
+            val relevans = checkNotNull(RelevansRepository(con).hentAktiv(låst.id)) { "Mangler relevans" }
+            val vilkår = checkNotNull(VilkarRepository(con).hentAktiv(låst.id)) { "Mangler vilkårsvurdering" }
+            val dokument = lagArkivdokument(låst, arenaSakId, brukerNavn, relevans, vilkår, beslutter, nå, ansatte)
+            val enhetsnummer = ansatte[beslutter]?.enhetsnummer
+            if (dokument == null || enhetsnummer == null) return@transaksjon BesluttResultat.ManglerAnsattinfo
+
+            try {
+                val journalpost = dokarkivGateway.arkiver(dokument, enhetsnummer, token)
+                if (!journalpost.journalpostferdigstilt) {
+                    logger.warn("11-12-vurdering journalført uten ferdigstilling, journalpostId={}", journalpost.journalpostId)
+                }
+                logger.info(
+                    "Journalførte 11-12-vurdering, journalpostId={}, duplikat={}",
+                    journalpost.journalpostId, journalpost.duplikat,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.error("Kunne ikke journalføre 11-12-vurdering, behandlingId=${låst.behandlingId}", e)
+                return@transaksjon BesluttResultat.ArkiveringFeilet
+            }
+
             RelevansRepository(con).beslutt(vurdering1112.id, beslutter, nå)
             VilkarRepository(con).beslutt(vurdering1112.id, beslutter, nå)
             BeslutningRepository(con).lagre(
@@ -177,6 +232,7 @@ class Vurdering1112Service(
             oppdaterOppgave(con, vurdering1112.id)
             BesluttResultat.Utført
         }
+    }
 
     /**
      * Beslutter sender tilbake til veileder med kommentar. Vurderingene blir ikke besluttet, og veileder må lagre
@@ -184,7 +240,8 @@ class Vurdering1112Service(
      */
     suspend fun sendTilbake(vurdering1112: Vurdering1112, beslutter: String, kommentar: String): BesluttResultat =
         database.transaksjon { con ->
-            sjekkKanBeslutte(con, vurdering1112.id, beslutter)?.let { return@transaksjon it }
+            val låst = Vurdering1112Repository(con).hentOgLås(vurdering1112.id)
+            sjekkKanBeslutte(con, låst, beslutter)?.let { return@transaksjon it }
 
             BeslutningRepository(con).lagre(
                 vurdering1112.id,
@@ -227,12 +284,11 @@ class Vurdering1112Service(
     }
 
     /**
-     * Låser behandlingen og returnerer et avslag, eller `null` hvis beslutter kan gå videre.
+     * Avslag på den låste behandlingen, eller `null` hvis beslutter kan gå videre.
      */
-    private fun sjekkKanBeslutte(con: Connection, vurdering1112Id: Long, beslutter: String): BesluttResultat? {
-        val låst = Vurdering1112Repository(con).hentOgLås(vurdering1112Id)
+    private fun sjekkKanBeslutte(con: Connection, låst: Vurdering1112, beslutter: String): BesluttResultat? {
         if (!låst.status.kanBesluttes) return BesluttResultat.IkkeTilBeslutning(låst.status)
-        if (beslutter in vurdertAv(con, vurdering1112Id)) return BesluttResultat.SammeSomVurderte
+        if (beslutter in vurdertAv(con, låst.id)) return BesluttResultat.SammeSomVurderte
         return null
     }
 

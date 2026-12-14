@@ -38,10 +38,12 @@ interface ArenaoppslagGateway : AutoCloseable {
     suspend fun harHistorikk(personident: Personident, token: OidcToken): HarHistorikkResponse
 
     /**
-     * Personen bak arenasaken, eller `null` hvis saken ikke finnes.
+     * Personen bak arenasaken og Arenas interne sakId, eller `null` hvis saken ikke finnes.
      */
-    suspend fun hentPersonidentForSak(arenasaksnummer: Arenasaksnummer): Personident?
+    suspend fun hentSak(arenasaksnummer: Arenasaksnummer): ArenaSak?
 }
+
+data class ArenaSak(val personident: Personident, val sakId: String)
 
 // Kaller med saksbehandlers OBO-token når vi har det, slik arena-visningsklienten gjør. Da ser arenaoppslag hvem
 // som spør. /api/v1/person/historikk sjekker ikke tilgang selv, så vi sjekker mot aap-tilgang først.
@@ -66,7 +68,7 @@ class ArenaoppslagGatewayImpl(
         }.body()
     }
 
-    override suspend fun hentPersonidentForSak(arenasaksnummer: Arenasaksnummer): Personident? {
+    override suspend fun hentSak(arenasaksnummer: Arenasaksnummer): ArenaSak? {
         val m2mToken = runInterruptible(Dispatchers.IO) {
             requireNotNull(m2mTokenProvider.getToken(scope, null)) { "Mottok ikke M2M-token for aap-arenaoppslag" }
         }
@@ -78,16 +80,17 @@ class ArenaoppslagGatewayImpl(
         if (respons.status == HttpStatusCode.NotFound) return null
         check(respons.status == HttpStatusCode.OK) { "Uventet svar fra arenaoppslag: ${respons.status}" }
         val sak: ArenaSakSvar = respons.body()
-        return requireNotNull(Personident.fraString(sak.person.fodselsnummer)) {
+        val personident = requireNotNull(Personident.fraString(sak.person.fodselsnummer)) {
             "Ugyldig fødselsnummer på arenasak fra arenaoppslag"
         }
+        return ArenaSak(personident, sak.sakId)
     }
 
     override fun close() = httpClient.close()
 }
 
 // Bare feltene vi trenger fra ArenaSakMedVedtakResponse, så endringer i resten av kontrakten ikke påvirker oss
-private data class ArenaSakSvar(val person: ArenaSakPersonSvar)
+private data class ArenaSakSvar(val sakId: String, val person: ArenaSakPersonSvar)
 private data class ArenaSakPersonSvar(val fodselsnummer: String)
 
 data class ArenaHistorikkRequest(val personident: String)

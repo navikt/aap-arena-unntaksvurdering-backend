@@ -46,6 +46,8 @@ dependencies {
     implementation(libs.postgresql)
     implementation(libs.hikaricp)
     implementation(libs.caffeine)
+    implementation(libs.openhtmltopdf.pdfbox)
+    implementation(libs.openhtmltopdf.slf4j)
     implementation(libs.flyway.core)
     runtimeOnly(libs.flyway.database.postgresql)
 
@@ -53,6 +55,7 @@ dependencies {
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.nimbus.jose.jwt)
+    testImplementation(libs.pdfbox)
     testImplementation(libs.assertj.core)
     testImplementation(libs.testcontainers.postgresql)
 }

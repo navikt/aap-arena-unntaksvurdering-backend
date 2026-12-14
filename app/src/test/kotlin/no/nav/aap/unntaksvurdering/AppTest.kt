@@ -27,6 +27,7 @@ import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.OidcToken
 import no.nav.aap.tilgang.Rolle
 import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
 import no.nav.aap.unntaksvurdering.ansatt.AnsattNavnOgEnhet
+import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaSak
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveIkkeOppdatertException
@@ -35,6 +36,8 @@ import no.nav.aap.unntaksvurdering.pdl.Navn
 import no.nav.aap.unntaksvurdering.pdl.PdlGateway
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
 import no.nav.aap.unntaksvurdering.vurdering1112.Arenasaksnummer
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.text.PDFTextStripper
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.AVSLUTTET
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.BESLUTTET
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.SENDT_TILBAKE
@@ -76,9 +79,9 @@ class AppTest {
     private val arenaoppslagGateway = object : ArenaoppslagGateway {
         override suspend fun harHistorikk(personident: Personident, token: OidcToken) = HarHistorikkResponse.ja
 
-        override suspend fun hentPersonidentForSak(arenasaksnummer: Arenasaksnummer) = when (arenasaksnummer.verdi) {
-            sakMedTilgang -> Personident.fraString(fnrMedTilgang)
-            sakUtenTilgang -> Personident.fraString(fnrUtenTilgang)
+        override suspend fun hentSak(arenasaksnummer: Arenasaksnummer) = when (arenasaksnummer.verdi) {
+            sakMedTilgang -> ArenaSak(requireNotNull(Personident.fraString(fnrMedTilgang)), arenaSakId)
+            sakUtenTilgang -> ArenaSak(requireNotNull(Personident.fraString(fnrUtenTilgang)), "9001")
             else -> null
         }
 
@@ -91,8 +94,11 @@ class AppTest {
         override fun close() {}
     }
 
+    private val dokarkivGateway = FakeDokarkivGateway()
+    private val arenaSakId = "1234567"
+
     private val ansattInfoGateway = object : AnsattInfoGateway {
-        override suspend fun hentNavnOgEnhet(navIdent: String) = AnsattNavnOgEnhet("Vera Veileder", "Nav Grünerløkka")
+        override suspend fun hentNavnOgEnhet(navIdent: String) = AnsattNavnOgEnhet("Vera Veileder", "Nav Grünerløkka", "0315")
         override fun close() {}
     }
 
@@ -122,7 +128,7 @@ class AppTest {
     private fun testApp(test: suspend ApplicationTestBuilder.(HttpClient, DataSource) -> Unit) = testApplication {
         val dataSource = nyDatabase()
         application {
-            server(dataSource, arenaoppslagGateway, tilgangGateway, pdlGateway, ansattInfoGateway, oppgaveGateway, texasKlient)
+            server(dataSource, arenaoppslagGateway, tilgangGateway, pdlGateway, ansattInfoGateway, dokarkivGateway, oppgaveGateway, texasKlient)
         }
         val client = createClient { install(ContentNegotiation) { jackson() } }
         test(client, dataSource)
@@ -313,6 +319,74 @@ class AppTest {
         assertThat(vilkår.bodyAsText())
             .contains("\"vurdertAv\":{\"ident\":\"Z111111\",\"dato\":\"${LocalDate.now()}\",\"ansattnavn\":\"Vera Veileder\",\"enhetsnavn\":\"Nav Grünerløkka\"}")
             .contains("\"besluttetAv\":{\"ident\":\"Z222222\"")
+    }
+
+    @Test
+    fun `godkjenning journalfører komplett vurdering som PDF-A og JSON på arenasaken med sakId`() = testApp { client, _ ->
+        val behandling = client.opprettBehandling(sakMedTilgang)
+        client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+        assertThat(client.beslutt(behandling, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.OK)
+
+        val journalpost = dokarkivGateway.journalposter.single()
+        assertThat(journalpost.journalposttype).isEqualTo("NOTAT")
+        assertThat(journalpost.tema).isEqualTo("AAP")
+        assertThat(journalpost.journalfoerendeEnhet).isEqualTo("0315")
+        assertThat(journalpost.eksternReferanseId).isEqualTo(behandling.substringAfter('/'))
+        assertThat(journalpost.bruker.id).isEqualTo(fnrMedTilgang)
+        assertThat(journalpost.sak.fagsakId).isEqualTo(arenaSakId)
+        assertThat(journalpost.sak.fagsaksystem).isEqualTo("AO01")
+
+        val varianter = journalpost.dokumenter.single().dokumentvarianter.associateBy { it.variantformat }
+        val json = DefaultJsonMapper.objectMapper().readTree(varianter.getValue("ORIGINAL").fysiskDokument)
+        assertThat(json["versjon"].asInt()).isEqualTo(1)
+        assertThat(json["sak"]["arenaSakId"].asText()).isEqualTo(arenaSakId)
+        assertThat(json["sak"]["arenasaksnummer"].asText()).isEqualTo(sakMedTilgang)
+        assertThat(json["bruker"]["navn"].asText()).isEqualTo("Ola Nordmann")
+        assertThat(json["relevans"]["vurdert"]["av"]["ident"].asText()).isEqualTo("Kelvin")
+        assertThat(json["vilkår"]["vurdert"]["av"]["navn"].asText()).isEqualTo("Vera Veileder")
+        assertThat(json["vilkår"]["vurdert"]["av"]["enhetsnavn"].asText()).isEqualTo("Nav Grünerløkka")
+        assertThat(json["beslutning"]["besluttet"]["av"]["ident"].asText()).isEqualTo("Z222222")
+
+        val pdf = varianter.getValue("ARKIV")
+        assertThat(pdf.filtype).isEqualTo("PDFA")
+        Loader.loadPDF(pdf.fysiskDokument).use { dokument ->
+            val xmp = dokument.documentCatalog.metadata.exportXMPMetadata().readBytes().decodeToString()
+            assertThat(xmp).contains("pdfaid").contains("<pdfaid:part>2</pdfaid:part>")
+            val tekst = PDFTextStripper().getText(dokument)
+            assertThat(tekst).contains("Ola Nordmann").contains("Vera Veileder").contains("Brevtekst")
+        }
+    }
+
+    @Test
+    fun `feil fra Joark gir ingen beslutning, og beslutter kan prøve igjen`() = testApp { client, _ ->
+        val behandling = client.opprettBehandling(sakMedTilgang)
+        client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+
+        dokarkivGateway.feiler = true
+        assertThat(client.beslutt(behandling, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.BadGateway)
+        assertThat(client.hentBehandling(behandling).bodyAsText()).contains("\"status\":\"TIL_BESLUTNING\"")
+
+        dokarkivGateway.feiler = false
+        assertThat(client.beslutt(behandling, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.OK)
+        assertThat(dokarkivGateway.journalposter).hasSize(1)
+    }
+
+    @Test
+    fun `tilbakesending journalføres ikke`() = testApp { client, _ ->
+        val behandling = client.opprettBehandling(sakMedTilgang)
+        client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+        client.beslutt(behandling, "Z222222", "SENDT_TILBAKE", kommentar = "Mangler kilder")
+        assertThat(dokarkivGateway.journalposter).isEmpty()
+    }
+
+    @Test
+    fun `behandling uten Arena sakId kan ikke besluttes`() = testApp { client, dataSource ->
+        val behandling = client.opprettBehandling(sakMedTilgang)
+        client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
+        dataSource.connection.use { it.createStatement().executeUpdate("UPDATE vurdering_11_12 SET arena_sak_id = NULL") }
+
+        assertThat(client.beslutt(behandling, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.Conflict)
+        assertThat(dokarkivGateway.journalposter).isEmpty()
     }
 
     @Test

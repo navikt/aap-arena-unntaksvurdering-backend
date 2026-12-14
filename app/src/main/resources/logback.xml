@@ -33,6 +33,9 @@
         <appender-ref ref="audit-log"/>
     </logger>
 
+    <!-- Fyller loggen med INFO-meldinger om parsing og fonter for hver PDF -->
+    <logger level="WARN" name="com.openhtmltopdf"/>
+
     <root level="INFO">
         <appender-ref ref="json"/>
     </root>

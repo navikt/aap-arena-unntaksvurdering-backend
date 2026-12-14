@@ -45,6 +45,7 @@ app/src/main/kotlin/no/nav/aap/unntaksvurdering/
   arenaoppslag/          Gateway og rute mot aap-arenaoppslag
   pdl/                   PdlGateway: alle folkeregisteridenter til en person
   ansatt/                AnsattInfoGateway: navn (NOM) og enhet (Norg2) for vurdert av og besluttet av
+  arkivering/            Arkivdokument (JSON og PDF/A) og DokarkivGateway mot Joark
   oppgave/               OppgaveGateway: sender statusendringer til aap-oppgave
   vurdering1112/         behandlingen av 11-12: domene, repository, service, alle /api/11-12-ruter
   relevans/              Skjema 1: grunnlag og vurdering for om 11-12 er relevant
@@ -117,6 +118,13 @@ dokumentasjon.
   slås opp ved hvert kall (cachet i én time) og er `null` når oppslaget feiler, eller når vurderingen er gjort av Kelvin.
 - **Automatiske vurderinger** lagres med `vurdert_av = VurdertAv.KELVIN`. Skjema 1 får `JA` automatisk ved
   opprettelse.
+- **Arkivering i Joark:** godkjenning (`BESLUTTET`) journalfører de aktive vurderingene som notat på arenasaken
+  (`FAGSAK`/`AO01`, `fagsakId` = Arenas interne `sakId` fra arenaoppslag, lagret i `arena_sak_id`), tema `AAP`,
+  beslutters enhet som journalførende enhet. Ett dokument med PDF/A (`ARKIV`) og JSON (`ORIGINAL`), laget fra samme
+  `Arkivdokument1112` med navn og enhet frosset. Kalles med beslutters OBO-token, synkront i samme transaksjon som
+  beslutningen: feiler Joark, lagres ingenting (502). `eksternReferanseId` = `behandlingId` gir duplikatkontroll.
+  Vi lagrer ikke dokumentet eller journalpostId. Brevkoden er en placeholder (`BREVKODE_11_12`).
+- **Ikke bygd ennå** (se flyten i teamets skisse): oppgaver i oppgavekø, vedtak i Arena og brevbestilling.
 - **Oppgaver:** hver statusendring (opprettelse, til beslutter, sendt tilbake, besluttet, avsluttet) sendes som
   `Vurdering1112OppdatertHendelse` til aap-oppgave (`POST /oppdater-arena-1112-oppgaver`, M2M-token med app-rollen
   `oppdater-arena-1112-oppgaver`). `Vurdering1112Service.oppdaterOppgave` kalles som siste steg i transaksjonen som
@@ -149,6 +157,9 @@ Er `DB_JDBC_URL` satt, brukes den databasen; ellers startes Postgres med
 Testcontainers. IntelliJ-konfigurasjonene ligger i `.run/`: `TestApp (med testcontainers)`,
 `TestApp (med docker-compose)`, `TestApp (mot lokal arenaoppslag)` og `TestApp (mot lokal oppgave)`. Docker-compose-varianten starter
 `docker-compose up postgres` først. Alle krever Docker.
+
+`TestApp` bruker en fake for dokarkiv som skriver PDF/A og JSON fra godkjente behandlinger til `app/build/arkiv/`
+(overstyr med miljøvariabelen `ARKIV_MAPPE`). Stien skrives ut ved oppstart.
 
 Bare i `TestApp`, aldri i prod (koden ligger i testkildene):
 - **Testbehandlinger** opprettes ved oppstart hvis de ikke finnes: `2024-101` (`ÅPEN`), `2024-102` (`TIL_BESLUTNING`) og

@@ -81,6 +81,7 @@ spec:
       external:
         - host: arenaoppslag.dev-fss-pub.nais.io
         - host: pdl-api.dev-fss-pub.nais.io
+        - host: dokarkiv-q2.dev-fss-pub.nais.io
   env:
     - name: TILLATTE_TRIGGERE # Apper som kan opprette 11-12-vurderinger (azp_name), kommaseparert
       value: "dev-gcp:nais:azure-token-generator"
@@ -106,3 +107,7 @@ spec:
       value: api://dev-gcp.nom.nom-api/.default
     - name: INTEGRASJON_NORG_URL
       value: http://norg2.org
+    - name: INTEGRASJON_DOKARKIV_URL
+      value: https://dokarkiv-q2.dev-fss-pub.nais.io
+    - name: INTEGRASJON_DOKARKIV_SCOPE
+      value: api://dev-fss.teamdokumenthandtering.dokarkiv/.default

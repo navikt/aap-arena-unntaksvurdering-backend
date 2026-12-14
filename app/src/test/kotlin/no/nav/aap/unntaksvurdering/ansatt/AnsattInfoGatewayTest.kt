@@ -65,7 +65,7 @@ class AnsattInfoGatewayTest {
             tokenProvider,
         )
 
-        assertThat(gateway.hentNavnOgEnhet("Z100001")).isEqualTo(AnsattNavnOgEnhet("Vera Veileder", "Nav Grünerløkka"))
+        assertThat(gateway.hentNavnOgEnhet("Z100001")).isEqualTo(AnsattNavnOgEnhet("Vera Veileder", "Nav Grünerløkka", "0315"))
     }
 
     @Test

@@ -239,7 +239,7 @@ fun Route.vurdering1112Routes(
                     }
                     val beslutter = call.bruker().ident
                     val resultat = when (request.utfall) {
-                        Beslutningsutfall.GODKJENT -> vurdering1112Service.godkjenn(vurdering1112, beslutter)
+                        Beslutningsutfall.GODKJENT -> vurdering1112Service.godkjenn(vurdering1112, beslutter, call.token())
                         Beslutningsutfall.SENDT_TILBAKE ->
                             vurdering1112Service.sendTilbake(vurdering1112, beslutter, requireNotNull(kommentar))
                     }
@@ -264,6 +264,18 @@ fun Route.vurdering1112Routes(
                         )
                         BesluttResultat.SammeSomVurderte ->
                             call.svarFeil(HttpStatusCode.Forbidden, "Du kan ikke beslutte en vurdering du har gjort selv")
+                        BesluttResultat.ManglerArenaSakId -> call.svarFeil(
+                            HttpStatusCode.Conflict,
+                            "Behandlingen mangler Arenas sakId og kan ikke journalføres. Opprett en ny behandling.",
+                        )
+                        BesluttResultat.ArkiveringFeilet -> call.svarFeil(
+                            HttpStatusCode.BadGateway,
+                            "Kunne ikke arkivere vurderingen i Joark. Beslutningen er ikke lagret. Prøv igjen senere.",
+                        )
+                        BesluttResultat.ManglerAnsattinfo -> call.svarFeil(
+                            HttpStatusCode.BadGateway,
+                            "Kunne ikke hente navn og enhet for de som har vurdert og besluttet. Prøv igjen senere.",
+                        )
                     }
                 }
             }
