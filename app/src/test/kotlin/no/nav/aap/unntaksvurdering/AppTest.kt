@@ -174,7 +174,7 @@ class AppTest {
             dataSource.connection.use { con ->
                 con.createStatement().use {
                     it.execute(
-                        """INSERT INTO vurdering_11_12 (behandling_id, arenasaksnummer, personident, status, opprettet_tid)
+                        """INSERT INTO behandling_11_12 (behandling_id, arenasaksnummer, personident, status, opprettet_tid)
                            VALUES (gen_random_uuid(), '$sakMedTilgang', '$fnrMedTilgang', 'SENDT_TILBAKE', now())"""
                     )
                 }
@@ -383,7 +383,7 @@ class AppTest {
     fun `behandling uten Arena sakId kan ikke besluttes`() = testApp { client, dataSource ->
         val behandling = client.opprettBehandling(sakMedTilgang)
         client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
-        dataSource.connection.use { it.createStatement().executeUpdate("UPDATE vurdering_11_12 SET arena_sak_id = NULL") }
+        dataSource.connection.use { it.createStatement().executeUpdate("UPDATE behandling_11_12 SET arena_sak_id = NULL") }
 
         assertThat(client.beslutt(behandling, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.Conflict)
         assertThat(dokarkivGateway.journalposter).isEmpty()
@@ -417,7 +417,7 @@ class AppTest {
     }
 
     @Test
-    fun `vurderingene er låst hos beslutter og etter beslutning`() = testApp { client, _ ->
+    fun `vurderingene kan ikke endres hos beslutter og etter beslutning`() = testApp { client, _ ->
         val behandling = client.opprettBehandling(sakMedTilgang)
         client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
 
@@ -446,7 +446,7 @@ class AppTest {
         assertThat(client.beslutt(behandling, "Z222222", "GODKJENT").status).isEqualTo(HttpStatusCode.Conflict)
 
         client.lagreVilkår(behandling, "Z111111", deltar = false, sluttdato = null)
-        // Den nye vurderingen er ikke sendt tilbake: kommentaren gjelder den forrige, og behandlingen er låst hos beslutter
+        // Den nye vurderingen er ikke sendt tilbake: kommentaren gjelder den forrige, og vurderingene kan ikke endres hos beslutter
         val hosBeslutterIgjen = client.hentBehandling(behandling, "Z111111").bodyAsText()
         assertThat(hosBeslutterIgjen).contains("\"status\":\"TIL_BESLUTNING\"").contains("\"tilbakesending\":null")
             .contains("\"kanVurdere\":false")
@@ -585,7 +585,7 @@ class AppTest {
 
         val opprett = client.opprett(sakUtenTilgang)
         assertThat(opprett.status).isEqualTo(HttpStatusCode.ServiceUnavailable)
-        assertThat(dataSource.tell("SELECT COUNT(*) FROM vurdering_11_12 WHERE arenasaksnummer = '$sakUtenTilgang'"))
+        assertThat(dataSource.tell("SELECT COUNT(*) FROM behandling_11_12 WHERE arenasaksnummer = '$sakUtenTilgang'"))
             .isEqualTo(0)
 
         assertThat(client.hentBehandling(behandling).bodyAsText()).contains("\"status\":\"ÅPEN\"")

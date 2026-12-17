@@ -65,7 +65,7 @@ konstruktøren.
 - **Sak:** en arenasak, identifisert med arenasaksnummer (`år-løpenummer`). Saken følger brukeren og lever i
   Arena. Vi oppretter, endrer og eier aldri saker.
 - **Behandling:** behandlingen av en 11-12-vurdering på en sak, altså oppgaven veileder og beslutter jobber med.
-  Den ligger i tabellen `vurdering_11_12` og typen `Vurdering1112`, og identifiseres utad med `behandlingId`.
+  Den ligger i tabellen `behandling_11_12` og typen `Behandling1112`, og identifiseres med `behandlingId` (UUID), som også er primærnøkkel og fremmednøkkel i grunnlags- og beslutningstabellene.
 - **Vurdering:** svaret på ett skjema i en behandling (relevans eller vilkår). Se `ny-vurdering`.
 
 Bruk «sak» bare om arenasaken og «behandling» om det vi behandler her. Det gjelder i kode, meldinger, tester og
@@ -73,7 +73,7 @@ dokumentasjon.
 
 ### Regler
 
-- **Behandling** (`vurdering_11_12`): knyttet til en sak med arenasaksnummer.
+- **Behandling** (`behandling_11_12`): knyttet til en sak med arenasaksnummer.
   Tilsvarer en behandling i behandlingsflyt og identifiseres utad med `behandlingId` (UUID). En sak kan ha
   flere, men **bare én som ikke er `BESLUTTET` eller `AVSLUTTET`** (partiell unik indeks i databasen).
   Opprettes av en ekstern trigger med M2M-token (`POST /api/11-12/{saksnummer}/opprett`). Finnes en åpen

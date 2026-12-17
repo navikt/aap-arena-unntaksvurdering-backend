@@ -45,7 +45,7 @@ import no.nav.aap.unntaksvurdering.vilkar.BegrunnelseTilBrev
 import no.nav.aap.unntaksvurdering.vilkar.VilkarVurdering
 import no.nav.aap.unntaksvurdering.vurdering1112.OpprettResultat
 import no.nav.aap.unntaksvurdering.vurdering1112.Sporing
-import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112
+import no.nav.aap.unntaksvurdering.vurdering1112.Behandling1112
 import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Service
 import java.nio.file.Path
 import java.time.LocalDateTime
@@ -82,6 +82,7 @@ fun main() {
     Database.migrer(dataSource)
     val vurdering1112Service = Vurdering1112Service(
         Database(dataSource), arenaoppslagGateway, LokaleFakes.pdl, LokaleFakes.ansattInfo, LokaleFakes.dokarkiv,
+        oppgaveGateway,
     )
     runBlocking {
         try {
@@ -119,8 +120,8 @@ private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service) {
             val saksnummer = Arenasaksnummer.fraString(call.parameters["saksnummer"])
                 ?: return@post call.svarFeil(HttpStatusCode.BadRequest, "Saksnummer må ha formatet år-løpenummer")
             when (val resultat = vurdering1112Service.opprett(saksnummer)) {
-                is OpprettResultat.Opprettet -> call.respond(HttpStatusCode.Created, resultat.vurdering1112.tilDevDto())
-                is OpprettResultat.ÅpenBehandlingFinnes -> call.respond(HttpStatusCode.OK, resultat.vurdering1112.tilDevDto())
+                is OpprettResultat.Opprettet -> call.respond(HttpStatusCode.Created, resultat.behandling.tilDevDto())
+                is OpprettResultat.ÅpenBehandlingFinnes -> call.respond(HttpStatusCode.OK, resultat.behandling.tilDevDto())
                 OpprettResultat.SakFinnesIkkeIArena -> call.svarFeil(HttpStatusCode.NotFound, "Fant ikke saken i Arena")
             }
         }
@@ -129,7 +130,7 @@ private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service) {
 
 private data class DevSakDto(val behandlingId: String, val arenasaksnummer: String, val status: String)
 
-private fun Vurdering1112.tilDevDto() = DevSakDto(behandlingId.toString(), arenasaksnummer.verdi, status.name)
+private fun Behandling1112.tilDevDto() = DevSakDto(behandlingId.toString(), arenasaksnummer.verdi, status.name)
 
 /**
  * Tre arenasaker med hver sin behandling i ulike tilstander. Lages bare når de ikke finnes fra før, så det går fint med varig database
@@ -150,9 +151,9 @@ private suspend fun opprettTestsaker(service: Vurdering1112Service) {
         sporing = Sporing(veileder, LocalDateTime.now()),
     ) }
 
-    suspend fun opprett(saksnummer: String, oppsett: suspend (Vurdering1112) -> Unit = {}) {
+    suspend fun opprett(saksnummer: String, oppsett: suspend (Behandling1112) -> Unit = {}) {
         val resultat = service.opprett(requireNotNull(Arenasaksnummer.fraString(saksnummer)))
-        if (resultat is OpprettResultat.Opprettet) oppsett(resultat.vurdering1112)
+        if (resultat is OpprettResultat.Opprettet) oppsett(resultat.behandling)
     }
 
     opprett(TESTSAK_ÅPEN)

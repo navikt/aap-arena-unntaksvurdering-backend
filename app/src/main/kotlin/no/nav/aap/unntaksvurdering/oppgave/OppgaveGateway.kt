@@ -17,7 +17,7 @@ import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.TokenProvider
 import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.azurecc.AzureM2MTokenProvider
 import no.nav.aap.unntaksvurdering.HttpKlient
 import no.nav.aap.unntaksvurdering.MdcKeys
-import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Status
+import no.nav.aap.unntaksvurdering.vurdering1112.Behandling1112Status
 import org.slf4j.MDC
 import java.time.LocalDateTime
 import java.util.UUID
@@ -40,7 +40,7 @@ data class Vurdering1112OppdatertHendelse(
 )
 
 /**
- * `Vurdering1112Status` i kontrakten til aap-oppgave. Holdes adskilt fra vår [Vurdering1112Status], så en ny status
+ * `Vurdering1112Status` i kontrakten til aap-oppgave. Holdes adskilt fra vår [Behandling1112Status], så en ny status
  * hos oss gir kompileringsfeil i [tilOppgavestatus] i stedet for et kall aap-oppgave avviser.
  */
 enum class Vurdering1112Oppgavestatus {
@@ -51,12 +51,12 @@ enum class Vurdering1112Oppgavestatus {
     AVSLUTTET,
 }
 
-fun Vurdering1112Status.tilOppgavestatus(): Vurdering1112Oppgavestatus = when (this) {
-    Vurdering1112Status.ÅPEN -> Vurdering1112Oppgavestatus.ÅPEN
-    Vurdering1112Status.TIL_BESLUTNING -> Vurdering1112Oppgavestatus.TIL_BESLUTNING
-    Vurdering1112Status.SENDT_TILBAKE -> Vurdering1112Oppgavestatus.SENDT_TILBAKE
-    Vurdering1112Status.BESLUTTET -> Vurdering1112Oppgavestatus.BESLUTTET
-    Vurdering1112Status.AVSLUTTET -> Vurdering1112Oppgavestatus.AVSLUTTET
+fun Behandling1112Status.tilOppgavestatus(): Vurdering1112Oppgavestatus = when (this) {
+    Behandling1112Status.ÅPEN -> Vurdering1112Oppgavestatus.ÅPEN
+    Behandling1112Status.TIL_BESLUTNING -> Vurdering1112Oppgavestatus.TIL_BESLUTNING
+    Behandling1112Status.SENDT_TILBAKE -> Vurdering1112Oppgavestatus.SENDT_TILBAKE
+    Behandling1112Status.BESLUTTET -> Vurdering1112Oppgavestatus.BESLUTTET
+    Behandling1112Status.AVSLUTTET -> Vurdering1112Oppgavestatus.AVSLUTTET
 }
 
 data class Vurdering1112Retur(

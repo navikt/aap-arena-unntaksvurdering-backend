@@ -5,6 +5,7 @@ import java.sql.Connection
 import java.sql.Timestamp
 import java.sql.Types
 import java.time.LocalDateTime
+import java.util.UUID
 
 enum class Beslutningsutfall {
     GODKJENT,
@@ -20,9 +21,9 @@ data class Beslutning(
 
 class BeslutningRepository(private val connection: Connection) {
 
-    fun lagre(vurdering1112Id: Long, beslutning: Beslutning) {
+    fun lagre(behandlingId: UUID, beslutning: Beslutning) {
         connection.prepareStatement(insert).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.setString(2, beslutning.utfall.name)
             if (beslutning.kommentar == null) stmt.setNull(3, Types.VARCHAR) else stmt.setString(3, beslutning.kommentar)
             stmt.setString(4, beslutning.besluttetAv)
@@ -31,9 +32,9 @@ class BeslutningRepository(private val connection: Connection) {
         }
     }
 
-    fun hentSiste(vurdering1112Id: Long): Beslutning? =
+    fun hentSiste(behandlingId: UUID): Beslutning? =
         connection.prepareStatement(selectSiste).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.executeQuery().use { rs ->
                 if (!rs.next()) return null
                 Beslutning(
@@ -48,14 +49,14 @@ class BeslutningRepository(private val connection: Connection) {
     private companion object {
         @Language("PostgreSQL")
         val insert = """
-            INSERT INTO beslutning (vurdering_11_12_id, utfall, kommentar, besluttet_av, opprettet_tid)
+            INSERT INTO beslutning (behandling_id, utfall, kommentar, besluttet_av, opprettet_tid)
             VALUES (?, ?, ?, ?, ?)
         """.trimIndent()
 
         @Language("PostgreSQL")
         val selectSiste = """
             SELECT utfall, kommentar, besluttet_av, opprettet_tid FROM beslutning
-            WHERE vurdering_11_12_id = ? ORDER BY opprettet_tid DESC, id DESC LIMIT 1
+            WHERE behandling_id = ? ORDER BY opprettet_tid DESC, id DESC LIMIT 1
         """.trimIndent()
     }
 }

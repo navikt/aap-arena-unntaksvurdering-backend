@@ -32,20 +32,20 @@ value class Arenasaksnummer private constructor(val verdi: String) {
  *
  * Relevans NEI fra ÅPEN eller SENDT_TILBAKE går rett til AVSLUTTET, uten beslutter.
  */
-enum class Vurdering1112Status {
+enum class Behandling1112Status {
     /** Hos veileder. Vurderingene kan endres. */
     ÅPEN,
 
-    /** Hos beslutter. Vurderingene er låst. */
+    /** Hos beslutter. Vurderingene kan ikke endres. */
     TIL_BESLUTNING,
 
     /** Beslutter har sendt tilbake med kommentar. Veileder må lagre ny vilkårsvurdering. */
     SENDT_TILBAKE,
 
-    /** Godkjent av beslutter. Vurderingene er låst. */
+    /** Godkjent av beslutter. Vurderingene kan ikke endres. */
     BESLUTTET,
 
-    /** Relevans NEI: vilkårene vurderes ikke, og behandlingen går ikke til beslutter. Vurderingene er låst. */
+    /** Relevans NEI: vilkårene vurderes ikke, og behandlingen går ikke til beslutter. Vurderingene kan ikke endres. */
     AVSLUTTET;
 
     val kanVurderes: Boolean get() = this == ÅPEN || this == SENDT_TILBAKE
@@ -55,18 +55,15 @@ enum class Vurdering1112Status {
 
 /**
  * Én behandling av 11-12 på en arenasak. Tilsvarer en behandling i behandlingsflyt: grunnlagene henger på denne.
- * En arenasak kan ha flere, men bare én som ikke er avsluttet ([Vurdering1112Status.erAvsluttet]).
- *
- * [id] er intern nøkkel for fremmednøkler. [behandlingId] er det eneste som eksponeres utad.
+ * En arenasak kan ha flere, men bare én som ikke er avsluttet ([Behandling1112Status.erAvsluttet]).
  */
-data class Vurdering1112(
-    val id: Long,
+data class Behandling1112(
     val behandlingId: UUID,
     val arenasaksnummer: Arenasaksnummer,
     val personident: Personident,
     /** Arenas interne sakId. `null` for behandlinger opprettet før den ble lagret. */
     val arenaSakId: String?,
-    val status: Vurdering1112Status,
+    val status: Behandling1112Status,
     val opprettetTid: LocalDateTime,
 )
 

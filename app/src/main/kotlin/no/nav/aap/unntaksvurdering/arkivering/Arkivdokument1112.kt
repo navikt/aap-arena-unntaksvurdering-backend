@@ -5,7 +5,7 @@ import no.nav.aap.unntaksvurdering.relevans.Relevans1112
 import no.nav.aap.unntaksvurdering.relevans.RelevansVurdering
 import no.nav.aap.unntaksvurdering.vilkar.BegrunnelseTilBrev
 import no.nav.aap.unntaksvurdering.vilkar.VilkarVurdering
-import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112
+import no.nav.aap.unntaksvurdering.vurdering1112.Behandling1112
 import no.nav.aap.unntaksvurdering.vurdering1112.VurdertAv
 import java.time.LocalDateTime
 import java.util.UUID
@@ -65,7 +65,7 @@ data class ArkivBeslutning(val utfall: String, val besluttet: ArkivHandling)
  * dokument som ikke viser hvem som gjorde hva. Kelvin er ikke en ansatt og trenger ikke navn.
  */
 fun lagArkivdokument(
-    vurdering1112: Vurdering1112,
+    behandling: Behandling1112,
     arenaSakId: String,
     brukerNavn: String?,
     relevans: RelevansVurdering,
@@ -84,9 +84,9 @@ fun lagArkivdokument(
 
     return Arkivdokument1112(
         opprettet = tidspunkt,
-        behandlingId = vurdering1112.behandlingId,
-        sak = ArkivSak(vurdering1112.arenasaksnummer.verdi, arenaSakId),
-        bruker = ArkivBruker(vurdering1112.personident.verdi, brukerNavn),
+        behandlingId = behandling.behandlingId,
+        sak = ArkivSak(behandling.arenasaksnummer.verdi, arenaSakId),
+        bruker = ArkivBruker(behandling.personident.verdi, brukerNavn),
         relevans = ArkivRelevans(
             relevans.relevans, relevans.begrunnelse, ArkivHandling(relevansVurdertAv, relevans.sporing.opprettetTid),
         ),
