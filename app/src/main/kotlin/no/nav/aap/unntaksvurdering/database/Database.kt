@@ -14,14 +14,12 @@ import javax.sql.DataSource
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-private const val MAKS_POOLSTØRRELSE = 10
-
 class Database(private val dataSource: DataSource) {
     // Blokkerende JDBC-kall må ut av Netty sine event loop-tråder. Begrenset til poolstørrelsen,
     // fordi flere samtidige kall uansett bare venter på en ledig connection.
-    private val dbDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(
-        (dataSource as? HikariDataSource)?.maximumPoolSize ?: MAKS_POOLSTØRRELSE
-    )
+    private val dbDispatcher: CoroutineDispatcher =
+        (dataSource as? HikariDataSource)?.let { Dispatchers.IO.limitedParallelism(it.maximumPoolSize) }
+            ?: Dispatchers.IO
 
     /**
      * Kjører [block] i én transaksjon. Committer når blokken fullfører, ruller tilbake ved exception.
@@ -41,7 +39,7 @@ class Database(private val dataSource: DataSource) {
     companion object {
         fun opprettDataSource(config: DbConfig): HikariDataSource = HikariDataSource(HikariConfig().apply {
             jdbcUrl = config.jdbcUrl
-            maximumPoolSize = MAKS_POOLSTØRRELSE
+            maximumPoolSize = config.maksPoolstørrelse
             connectionTimeout = 5.seconds.inWholeMilliseconds
             maxLifetime = 30.minutes.inWholeMilliseconds
             initializationFailTimeout = 15.seconds.inWholeMilliseconds

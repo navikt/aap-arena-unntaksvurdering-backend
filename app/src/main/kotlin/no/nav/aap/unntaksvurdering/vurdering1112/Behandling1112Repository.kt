@@ -36,14 +36,15 @@ class Behandling1112Repository(private val connection: Connection) {
             }
         }
 
-    fun opprett(arenasaksnummer: Arenasaksnummer, personident: Personident, tidspunkt: LocalDateTime): UUID {
+    fun opprett(arenasaksnummer: Arenasaksnummer, personident: Personident, arenaSakId: String, tidspunkt: LocalDateTime): UUID {
         val behandlingId = UUID.randomUUID()
         connection.prepareStatement(insert).use { stmt ->
             stmt.setObject(1, behandlingId)
             stmt.setString(2, arenasaksnummer.verdi)
             stmt.setString(3, personident.verdi)
-            stmt.setString(4, Behandling1112Status.ÅPEN.name)
-            stmt.setTimestamp(5, Timestamp.valueOf(tidspunkt))
+            stmt.setString(4, arenaSakId)
+            stmt.setString(5, Behandling1112Status.ÅPEN.name)
+            stmt.setTimestamp(6, Timestamp.valueOf(tidspunkt))
             stmt.executeUpdate()
         }
         return behandlingId
@@ -61,6 +62,7 @@ class Behandling1112Repository(private val connection: Connection) {
         behandlingId = rs.getObject("behandling_id", UUID::class.java),
         arenasaksnummer = requireNotNull(Arenasaksnummer.fraString(rs.getString("arenasaksnummer"))),
         personident = requireNotNull(Personident.fraString(rs.getString("personident"))),
+        arenaSakId = rs.getString("arena_sak_id"),
         status = Behandling1112Status.valueOf(rs.getString("status")),
         opprettetTid = rs.getTimestamp("opprettet_tid").toLocalDateTime(),
     )
@@ -68,12 +70,12 @@ class Behandling1112Repository(private val connection: Connection) {
     private companion object {
         @Language("PostgreSQL")
         val selectKolonner =
-            "SELECT behandling_id, arenasaksnummer, personident, status, opprettet_tid FROM behandling_11_12"
+            "SELECT behandling_id, arenasaksnummer, personident, arena_sak_id, status, opprettet_tid FROM behandling_11_12"
 
         @Language("PostgreSQL")
         val insert = """
-            INSERT INTO behandling_11_12 (behandling_id, arenasaksnummer, personident, status, opprettet_tid)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO behandling_11_12 (behandling_id, arenasaksnummer, personident, arena_sak_id, status, opprettet_tid)
+            VALUES (?, ?, ?, ?, ?, ?)
         """.trimIndent()
     }
 }

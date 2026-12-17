@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.LocalDate
 
-data class AnsattNavnOgEnhet(val navn: String, val enhetsnavn: String?)
+data class AnsattNavnOgEnhet(val navn: String, val enhetsnavn: String?, val enhetsnummer: String? = null)
 
 interface AnsattInfoGateway : AutoCloseable {
     /**
@@ -52,7 +52,7 @@ class AnsattInfoGatewayImpl(
             val enhetsnummer = ressurs.orgTilknytning
                 .singleOrNull { it.erDagligOppfolging && it.erAktiv() }
                 ?.orgEnhet?.remedyEnhetId
-            AnsattNavnOgEnhet(ressurs.visningsnavn, enhetsnummer?.let { hentEnhetsnavn(it) })
+            AnsattNavnOgEnhet(ressurs.visningsnavn, enhetsnummer?.let { hentEnhetsnavn(it) }, enhetsnummer)
                 .also { cache.put(navIdent, it) }
         } catch (e: CancellationException) {
             throw e

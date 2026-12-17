@@ -21,6 +21,7 @@ import no.nav.aap.komponenter.httpklient.httpclient.tokenprovider.TokenProvider
 import no.nav.aap.tilgang.Rolle
 import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
 import no.nav.aap.unntaksvurdering.ansatt.AnsattNavnOgEnhet
+import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaSak
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.database.Database
@@ -46,6 +47,7 @@ import no.nav.aap.unntaksvurdering.vurdering1112.OpprettResultat
 import no.nav.aap.unntaksvurdering.vurdering1112.Sporing
 import no.nav.aap.unntaksvurdering.vurdering1112.Behandling1112
 import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Service
+import java.nio.file.Path
 import java.time.LocalDateTime
 import java.util.Date
 import kotlin.time.Duration.Companion.hours
@@ -72,12 +74,16 @@ fun main() {
     System.setProperty("TILLATTE_TRIGGERE", LOKAL_TRIGGER)
 
     val dataSource = Database.opprettDataSource(DbConfig(jdbcUrl))
+    println("Arkivdokumenter (PDF og JSON) lagres i ${LokaleFakes.arkivMappe}")
     val arenaoppslagGateway = arenaoppslagGateway()
     val oppgaveGateway = oppgaveGateway()
 
     // Egen service mot samme database, bare for testsakene og dev-endepunktet
     Database.migrer(dataSource)
-    val vurdering1112Service = Vurdering1112Service(Database(dataSource), arenaoppslagGateway, oppgaveGateway)
+    val vurdering1112Service = Vurdering1112Service(
+        Database(dataSource), arenaoppslagGateway, LokaleFakes.pdl, LokaleFakes.ansattInfo, LokaleFakes.dokarkiv,
+        oppgaveGateway,
+    )
     runBlocking {
         try {
             opprettTestsaker(vurdering1112Service)
@@ -96,6 +102,7 @@ fun main() {
             tilgangGateway = LokaleFakes.tilgang,
             pdlGateway = LokaleFakes.pdl,
             ansattInfoGateway = LokaleFakes.ansattInfo,
+            dokarkivGateway = LokaleFakes.dokarkiv,
             oppgaveGateway = oppgaveGateway,
             texasHttpClient = LokaleFakes.texas,
         )
@@ -273,19 +280,23 @@ private object LokaleFakes {
 
     val ansattInfo = object : AnsattInfoGateway {
         override suspend fun hentNavnOgEnhet(navIdent: String) = when (navIdent) {
-            "Z888888" -> AnsattNavnOgEnhet("Berit Beslutter", "Nav Arbeid og ytelser Innlandet")
-            else -> AnsattNavnOgEnhet("Vera Veileder", "Nav Grünerløkka")
+            "Z888888" -> AnsattNavnOgEnhet("Berit Beslutter", "Nav Arbeid og ytelser Innlandet", "4501")
+            else -> AnsattNavnOgEnhet("Vera Veileder", "Nav Grünerløkka", "0315")
         }
         override fun close() {}
     }
 
+    // PDF/A og JSON fra godkjente behandlinger lagres her, så du kan åpne dem. Overstyr med ARKIV_MAPPE.
+    val arkivMappe: Path = Path.of(System.getenv("ARKIV_MAPPE")?.takeIf { it.isNotBlank() } ?: "build/arkiv").toAbsolutePath()
+    val dokarkiv = FakeDokarkivGateway(arkivMappe)
+
     val arenaoppslag = object : ArenaoppslagGateway {
         override suspend fun harHistorikk(personident: Personident, token: OidcToken) = HarHistorikkResponse.ja
 
-        override suspend fun hentPersonidentForSak(arenasaksnummer: Arenasaksnummer) = when (arenasaksnummer.verdi) {
+        override suspend fun hentSak(arenasaksnummer: Arenasaksnummer) = when (arenasaksnummer.verdi) {
             SAK_SOM_IKKE_FINNES -> null
-            SAK_UTEN_TILGANG -> Personident.fraString(FNR_UTEN_TILGANG)
-            else -> Personident.fraString(FNR_MED_TILGANG)
+            SAK_UTEN_TILGANG -> ArenaSak(requireNotNull(Personident.fraString(FNR_UTEN_TILGANG)), "9001")
+            else -> ArenaSak(requireNotNull(Personident.fraString(FNR_MED_TILGANG)), "9002")
         }
 
         override fun close() {}

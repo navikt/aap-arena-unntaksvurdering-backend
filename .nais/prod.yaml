@@ -74,8 +74,11 @@ spec:
           namespace: nom
         - application: norg2
           namespace: org
+        - application: dokarkiv
+          namespace: teamdokumenthandtering
       external:
         - host: arenaoppslag.prod-fss-pub.nais.io
+        - host: dokarkiv.prod-fss-pub.nais.io
         - host: pdl-api.prod-fss-pub.nais.io
   env:
     - name: TILLATTE_TRIGGERE # Apper som kan opprette 11-12-vurderinger (azp_name), kommaseparert. Tom til triggeren er kjent.
@@ -102,3 +105,7 @@ spec:
       value: api://prod-gcp.nom.nom-api/.default
     - name: INTEGRASJON_NORG_URL
       value: http://norg2.org
+    - name: INTEGRASJON_DOKARKIV_URL
+      value: https://dokarkiv.prod-fss-pub.nais.io
+    - name: INTEGRASJON_DOKARKIV_SCOPE
+      value: api://prod-fss.teamdokumenthandtering.dokarkiv/.default

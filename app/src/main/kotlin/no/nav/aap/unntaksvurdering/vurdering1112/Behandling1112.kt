@@ -61,6 +61,8 @@ data class Behandling1112(
     val behandlingId: UUID,
     val arenasaksnummer: Arenasaksnummer,
     val personident: Personident,
+    /** Arenas interne sakId. `null` for behandlinger opprettet før den ble lagret. */
+    val arenaSakId: String?,
     val status: Behandling1112Status,
     val opprettetTid: LocalDateTime,
 )
