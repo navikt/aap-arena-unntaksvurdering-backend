@@ -8,7 +8,7 @@ import no.nav.aap.komponenter.server.auth.token
 import no.nav.aap.unntaksvurdering.Personident
 import no.nav.aap.unntaksvurdering.plugins.svarFeil
 import no.nav.aap.unntaksvurdering.vurdering1112.Arenasaksnummer
-import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112
+import no.nav.aap.unntaksvurdering.vurdering1112.Behandling1112
 import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Service
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -45,7 +45,7 @@ suspend fun RoutingContext.medTilgangTilBehandling(
     behandlingId: String?,
     vurdering1112Service: Vurdering1112Service,
     tilgangGateway: TilgangGateway,
-    block: suspend RoutingContext.(Vurdering1112) -> Unit,
+    block: suspend RoutingContext.(Behandling1112) -> Unit,
 ) {
     val saksnummer = Arenasaksnummer.fraString(arenasaksnummer)
         ?: return call.svarFeil(HttpStatusCode.BadRequest, UGYLDIG_SAKSNUMMER)
@@ -56,11 +56,11 @@ suspend fun RoutingContext.medTilgangTilBehandling(
         return call.svarFeil(HttpStatusCode.Forbidden, KREVER_SAKSBEHANDLERTOKEN)
     }
 
-    val vurdering1112 = vurdering1112Service.hent(id)?.takeIf { it.arenasaksnummer == saksnummer }
+    val behandling = vurdering1112Service.hent(id)?.takeIf { it.arenasaksnummer == saksnummer }
         ?: return call.svarFeil(HttpStatusCode.NotFound, "Fant ingen behandling med behandlingId på saken")
 
-    if (!harSaksbehandlerTilgang(vurdering1112.personident, tilgangGateway)) return
-    block(vurdering1112)
+    if (!harSaksbehandlerTilgang(behandling.personident, tilgangGateway)) return
+    block(behandling)
 }
 
 /**
@@ -71,7 +71,7 @@ suspend fun RoutingContext.medTilgangTilArenasak(
     arenasaksnummer: String?,
     vurdering1112Service: Vurdering1112Service,
     tilgangGateway: TilgangGateway,
-    block: suspend RoutingContext.(Arenasaksnummer, List<Vurdering1112>) -> Unit,
+    block: suspend RoutingContext.(Arenasaksnummer, List<Behandling1112>) -> Unit,
 ) {
     val saksnummer = Arenasaksnummer.fraString(arenasaksnummer)
         ?: return call.svarFeil(HttpStatusCode.BadRequest, UGYLDIG_SAKSNUMMER)

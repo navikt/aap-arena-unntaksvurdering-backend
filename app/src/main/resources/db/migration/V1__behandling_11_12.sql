@@ -1,13 +1,19 @@
--- Én 11-12-vurdering per arenasak. Personident lagres ved opprettelse og brukes til tilgangskontroll.
-CREATE TABLE vurdering_11_12
+-- Én behandling av 11-12 på en arenasak. En sak kan ha flere behandlinger, men bare én som ikke er avsluttet.
+-- Personident lagres ved opprettelse og brukes til tilgangskontroll.
+CREATE TABLE behandling_11_12
 (
-    id               BIGSERIAL PRIMARY KEY,
-    arenasaksnummer  VARCHAR(20)  NOT NULL,
-    personident      VARCHAR(11)  NOT NULL,
-    status           VARCHAR(30)  NOT NULL,
-    opprettet_tid    TIMESTAMP(3) NOT NULL,
-    CONSTRAINT uk_vurdering_11_12_arenasaksnummer UNIQUE (arenasaksnummer)
+    behandling_id   UUID PRIMARY KEY,
+    arenasaksnummer VARCHAR(20)  NOT NULL,
+    personident     VARCHAR(11)  NOT NULL,
+    status          VARCHAR(30)  NOT NULL,
+    opprettet_tid   TIMESTAMP(3) NOT NULL
 );
+
+CREATE INDEX idx_behandling_11_12_arenasaksnummer ON behandling_11_12 (arenasaksnummer);
+
+-- Stopper to åpne behandlinger på samme sak, også ved samtidige kall
+CREATE UNIQUE INDEX uk_behandling_11_12_apen ON behandling_11_12 (arenasaksnummer)
+    WHERE status NOT IN ('BESLUTTET', 'AVSLUTTET');
 
 -- Skjema 1: Er det relevant å vurdere unntak etter § 11-12
 CREATE TABLE relevans_vurdering
@@ -24,13 +30,16 @@ CREATE TABLE relevans_vurdering
 CREATE TABLE relevans_grunnlag
 (
     id                    BIGSERIAL PRIMARY KEY,
-    vurdering_11_12_id    BIGINT       NOT NULL REFERENCES vurdering_11_12 (id),
+    behandling_id         UUID         NOT NULL REFERENCES behandling_11_12 (behandling_id),
     relevans_vurdering_id BIGINT       NOT NULL REFERENCES relevans_vurdering (id),
     aktiv                 BOOLEAN      NOT NULL,
     opprettet_tid         TIMESTAMP(3) NOT NULL
 );
 
-CREATE INDEX idx_relevans_grunnlag_vurdering_11_12 ON relevans_grunnlag (vurdering_11_12_id);
+CREATE INDEX idx_relevans_grunnlag_behandling ON relevans_grunnlag (behandling_id);
+
+-- Bare ett gjeldende grunnlag per behandling
+CREATE UNIQUE INDEX uk_relevans_grunnlag_aktiv ON relevans_grunnlag (behandling_id) WHERE aktiv;
 
 -- Skjema 2: Vilkårsvurdering § 11-12
 CREATE TABLE vilkar_vurdering
@@ -54,23 +63,26 @@ CREATE TABLE vilkar_vurdering
 CREATE TABLE vilkar_grunnlag
 (
     id                  BIGSERIAL PRIMARY KEY,
-    vurdering_11_12_id  BIGINT       NOT NULL REFERENCES vurdering_11_12 (id),
+    behandling_id       UUID         NOT NULL REFERENCES behandling_11_12 (behandling_id),
     vilkar_vurdering_id BIGINT       NOT NULL REFERENCES vilkar_vurdering (id),
     aktiv               BOOLEAN      NOT NULL,
     opprettet_tid       TIMESTAMP(3) NOT NULL
 );
 
-CREATE INDEX idx_vilkar_grunnlag_vurdering_11_12 ON vilkar_grunnlag (vurdering_11_12_id);
+CREATE INDEX idx_vilkar_grunnlag_behandling ON vilkar_grunnlag (behandling_id);
+
+-- Bare ett gjeldende grunnlag per behandling
+CREATE UNIQUE INDEX uk_vilkar_grunnlag_aktiv ON vilkar_grunnlag (behandling_id) WHERE aktiv;
 
 -- Beslutters avgjørelser. Bare nye rader, aldri endring eller sletting, så historikken over tilbakesendinger består.
 CREATE TABLE beslutning
 (
-    id                 BIGSERIAL PRIMARY KEY,
-    vurdering_11_12_id BIGINT       NOT NULL REFERENCES vurdering_11_12 (id),
-    utfall             VARCHAR(30)  NOT NULL,
-    kommentar          TEXT,
-    besluttet_av       VARCHAR(20)  NOT NULL,
-    opprettet_tid      TIMESTAMP(3) NOT NULL
+    id            BIGSERIAL PRIMARY KEY,
+    behandling_id UUID         NOT NULL REFERENCES behandling_11_12 (behandling_id),
+    utfall        VARCHAR(30)  NOT NULL,
+    kommentar     TEXT,
+    besluttet_av  VARCHAR(20)  NOT NULL,
+    opprettet_tid TIMESTAMP(3) NOT NULL
 );
 
-CREATE INDEX idx_beslutning_vurdering_11_12 ON beslutning (vurdering_11_12_id);
+CREATE INDEX idx_beslutning_behandling ON beslutning (behandling_id);

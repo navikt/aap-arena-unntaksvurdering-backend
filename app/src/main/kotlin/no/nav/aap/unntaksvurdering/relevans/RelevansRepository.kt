@@ -7,6 +7,7 @@ import java.sql.ResultSet
 import java.sql.Timestamp
 import java.sql.Types
 import java.time.LocalDateTime
+import java.util.UUID
 
 /**
  * Skjema 1: Er det aktuelt å vurdere brukeren for unntak etter § 11-12.
@@ -41,15 +42,15 @@ data class RelevansVurdering(
  */
 class RelevansRepository(private val connection: Connection) {
 
-    fun hentAktiv(vurdering1112Id: Long): RelevansVurdering? =
+    fun hentAktiv(behandlingId: UUID): RelevansVurdering? =
         connection.prepareStatement(selectAktiv).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.executeQuery().use { rs -> if (rs.next()) tilVurdering(rs) else null }
         }
 
-    fun lagre(vurdering1112Id: Long, vurdering: RelevansVurdering) {
+    fun lagre(behandlingId: UUID, vurdering: RelevansVurdering) {
         connection.prepareStatement(deaktiverGrunnlag).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.executeUpdate()
         }
         val vurderingId = connection.prepareStatement(insertVurdering, arrayOf("id")).use { stmt ->
@@ -61,18 +62,18 @@ class RelevansRepository(private val connection: Connection) {
             stmt.generatedKeys.use { keys -> check(keys.next()); keys.getLong(1) }
         }
         connection.prepareStatement(insertGrunnlag).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.setLong(2, vurderingId)
             stmt.setTimestamp(3, Timestamp.valueOf(vurdering.sporing.opprettetTid))
             stmt.executeUpdate()
         }
     }
 
-    fun beslutt(vurdering1112Id: Long, besluttetAv: String, tidspunkt: LocalDateTime) {
+    fun beslutt(behandlingId: UUID, besluttetAv: String, tidspunkt: LocalDateTime) {
         connection.prepareStatement(beslutt).use { stmt ->
             stmt.setString(1, besluttetAv)
             stmt.setTimestamp(2, Timestamp.valueOf(tidspunkt))
-            stmt.setLong(3, vurdering1112Id)
+            stmt.setObject(3, behandlingId)
             stmt.executeUpdate()
         }
     }
@@ -94,11 +95,11 @@ class RelevansRepository(private val connection: Connection) {
             SELECT v.relevans, v.begrunnelse, v.vurdert_av, v.opprettet_tid, v.besluttet_av, v.besluttet_tid
             FROM relevans_grunnlag g
             JOIN relevans_vurdering v ON v.id = g.relevans_vurdering_id
-            WHERE g.vurdering_11_12_id = ? AND g.aktiv
+            WHERE g.behandling_id = ? AND g.aktiv
         """.trimIndent()
 
         @Language("PostgreSQL")
-        val deaktiverGrunnlag = "UPDATE relevans_grunnlag SET aktiv = FALSE WHERE vurdering_11_12_id = ? AND aktiv"
+        val deaktiverGrunnlag = "UPDATE relevans_grunnlag SET aktiv = FALSE WHERE behandling_id = ? AND aktiv"
 
         @Language("PostgreSQL")
         val insertVurdering = """
@@ -107,7 +108,7 @@ class RelevansRepository(private val connection: Connection) {
 
         @Language("PostgreSQL")
         val insertGrunnlag = """
-            INSERT INTO relevans_grunnlag (vurdering_11_12_id, relevans_vurdering_id, aktiv, opprettet_tid)
+            INSERT INTO relevans_grunnlag (behandling_id, relevans_vurdering_id, aktiv, opprettet_tid)
             VALUES (?, ?, TRUE, ?)
         """.trimIndent()
 
@@ -116,7 +117,7 @@ class RelevansRepository(private val connection: Connection) {
         val beslutt = """
             UPDATE relevans_vurdering SET besluttet_av = ?, besluttet_tid = ?
             WHERE besluttet_av IS NULL AND id IN (
-                SELECT relevans_vurdering_id FROM relevans_grunnlag WHERE vurdering_11_12_id = ? AND aktiv
+                SELECT relevans_vurdering_id FROM relevans_grunnlag WHERE behandling_id = ? AND aktiv
             )
         """.trimIndent()
     }
