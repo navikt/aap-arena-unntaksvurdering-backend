@@ -10,6 +10,7 @@ import java.sql.Timestamp
 import java.sql.Types
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.UUID
 
 /**
  * Alternativene i nedtrekkslisten «Begrunnelse til brev». Frontend fyller ut et forslag til brevtekst ut fra valget.
@@ -53,24 +54,24 @@ data class VilkarVurdering(
  */
 class VilkarRepository(private val connection: Connection) {
 
-    fun hentAktiv(vurdering1112Id: Long): VilkarVurdering? =
+    fun hentAktiv(behandlingId: UUID): VilkarVurdering? =
         connection.prepareStatement(selectAktiv).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.executeQuery().use { rs -> if (rs.next()) tilVurdering(rs) else null }
         }
 
     /**
      * Ingen vilkårsvurdering er gjeldende etterpå. Vurderingsraden står urørt som historikk.
      */
-    fun deaktiver(vurdering1112Id: Long) {
+    fun deaktiver(behandlingId: UUID) {
         connection.prepareStatement(deaktiverGrunnlag).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.executeUpdate()
         }
     }
 
-    fun lagre(vurdering1112Id: Long, vurdering: VilkarVurdering) {
-        deaktiver(vurdering1112Id)
+    fun lagre(behandlingId: UUID, vurdering: VilkarVurdering) {
+        deaktiver(behandlingId)
         val vurderingId = connection.prepareStatement(insertVurdering, arrayOf("id")).use { stmt ->
             stmt.setString(1, vurdering.vilkårsvurdering)
             stmt.setBoolean(2, vurdering.erIArbeid)
@@ -87,18 +88,18 @@ class VilkarRepository(private val connection: Connection) {
             stmt.generatedKeys.use { keys -> check(keys.next()); keys.getLong(1) }
         }
         connection.prepareStatement(insertGrunnlag).use { stmt ->
-            stmt.setLong(1, vurdering1112Id)
+            stmt.setObject(1, behandlingId)
             stmt.setLong(2, vurderingId)
             stmt.setTimestamp(3, Timestamp.valueOf(vurdering.sporing.opprettetTid))
             stmt.executeUpdate()
         }
     }
 
-    fun beslutt(vurdering1112Id: Long, besluttetAv: String, tidspunkt: LocalDateTime) {
+    fun beslutt(behandlingId: UUID, besluttetAv: String, tidspunkt: LocalDateTime) {
         connection.prepareStatement(beslutt).use { stmt ->
             stmt.setString(1, besluttetAv)
             stmt.setTimestamp(2, Timestamp.valueOf(tidspunkt))
-            stmt.setLong(3, vurdering1112Id)
+            stmt.setObject(3, behandlingId)
             stmt.executeUpdate()
         }
     }
@@ -128,11 +129,11 @@ class VilkarRepository(private val connection: Connection) {
                    v.vurdert_av, v.opprettet_tid, v.besluttet_av, v.besluttet_tid
             FROM vilkar_grunnlag g
             JOIN vilkar_vurdering v ON v.id = g.vilkar_vurdering_id
-            WHERE g.vurdering_11_12_id = ? AND g.aktiv
+            WHERE g.behandling_id = ? AND g.aktiv
         """.trimIndent()
 
         @Language("PostgreSQL")
-        val deaktiverGrunnlag = "UPDATE vilkar_grunnlag SET aktiv = FALSE WHERE vurdering_11_12_id = ? AND aktiv"
+        val deaktiverGrunnlag = "UPDATE vilkar_grunnlag SET aktiv = FALSE WHERE behandling_id = ? AND aktiv"
 
         @Language("PostgreSQL")
         val insertVurdering = """
@@ -144,7 +145,7 @@ class VilkarRepository(private val connection: Connection) {
 
         @Language("PostgreSQL")
         val insertGrunnlag = """
-            INSERT INTO vilkar_grunnlag (vurdering_11_12_id, vilkar_vurdering_id, aktiv, opprettet_tid)
+            INSERT INTO vilkar_grunnlag (behandling_id, vilkar_vurdering_id, aktiv, opprettet_tid)
             VALUES (?, ?, TRUE, ?)
         """.trimIndent()
 
@@ -153,7 +154,7 @@ class VilkarRepository(private val connection: Connection) {
         val beslutt = """
             UPDATE vilkar_vurdering SET besluttet_av = ?, besluttet_tid = ?
             WHERE besluttet_av IS NULL AND id IN (
-                SELECT vilkar_vurdering_id FROM vilkar_grunnlag WHERE vurdering_11_12_id = ? AND aktiv
+                SELECT vilkar_vurdering_id FROM vilkar_grunnlag WHERE behandling_id = ? AND aktiv
             )
         """.trimIndent()
     }

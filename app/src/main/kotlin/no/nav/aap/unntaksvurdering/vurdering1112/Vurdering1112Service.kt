@@ -18,19 +18,19 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 sealed interface OpprettResultat {
-    data class Opprettet(val vurdering1112: Vurdering1112) : OpprettResultat
-    data class ÅpenBehandlingFinnes(val vurdering1112: Vurdering1112) : OpprettResultat
+    data class Opprettet(val behandling: Behandling1112) : OpprettResultat
+    data class ÅpenBehandlingFinnes(val behandling: Behandling1112) : OpprettResultat
     data object SakFinnesIkkeIArena : OpprettResultat
 }
 
 sealed interface LagreResultat {
     data object Lagret : LagreResultat
-    data class IkkeRedigerbar(val status: Vurdering1112Status) : LagreResultat
+    data class IkkeRedigerbar(val status: Behandling1112Status) : LagreResultat
 }
 
 sealed interface BesluttResultat {
     data object Utført : BesluttResultat
-    data class IkkeTilBeslutning(val status: Vurdering1112Status) : BesluttResultat
+    data class IkkeTilBeslutning(val status: Behandling1112Status) : BesluttResultat
     data object SammeSomVurderte : BesluttResultat
 }
 
@@ -43,9 +43,9 @@ data class Handlinger(val kanVurdere: Boolean, val kanBeslutte: Boolean)
 private const val UNIK_CONSTRAINT_BRUDD = "23505"
 
 private val HAR_VÆRT_TIL_BESLUTNING = setOf(
-    Vurdering1112Status.TIL_BESLUTNING,
-    Vurdering1112Status.SENDT_TILBAKE,
-    Vurdering1112Status.BESLUTTET,
+    Behandling1112Status.TIL_BESLUTNING,
+    Behandling1112Status.SENDT_TILBAKE,
+    Behandling1112Status.BESLUTTET,
 )
 
 class Vurdering1112Service(
@@ -53,11 +53,11 @@ class Vurdering1112Service(
     private val arenaoppslagGateway: ArenaoppslagGateway,
     private val oppgaveGateway: OppgaveGateway,
 ) {
-    suspend fun hent(behandlingId: UUID): Vurdering1112? =
-        database.transaksjon { con -> Vurdering1112Repository(con).hent(behandlingId) }
+    suspend fun hent(behandlingId: UUID): Behandling1112? =
+        database.transaksjon { con -> Behandling1112Repository(con).hent(behandlingId) }
 
-    suspend fun hentAlle(arenasaksnummer: Arenasaksnummer): List<Vurdering1112> =
-        database.transaksjon { con -> Vurdering1112Repository(con).hentAlle(arenasaksnummer) }
+    suspend fun hentAlle(arenasaksnummer: Arenasaksnummer): List<Behandling1112> =
+        database.transaksjon { con -> Behandling1112Repository(con).hentAlle(arenasaksnummer) }
 
     /**
      * Oppretter ny behandling når [sjekkKanOpprette] godtar det.
@@ -73,14 +73,13 @@ class Vurdering1112Service(
         return try {
             val behandlingId = database.transaksjon { con ->
                 val nå = LocalDateTime.now()
-                val repository = Vurdering1112Repository(con)
+                val repository = Behandling1112Repository(con)
                 val behandlingId = repository.opprett(arenasaksnummer, personident, nå)
-                val id = requireNotNull(repository.hent(behandlingId)).id
                 RelevansRepository(con).lagre(
-                    id,
+                    behandlingId,
                     RelevansVurdering(Relevans1112.JA, begrunnelse = null, Sporing(VurdertAv.KELVIN, nå)),
                 )
-                oppdaterOppgave(con, id)
+                oppdaterOppgave(con, behandlingId)
                 behandlingId
             }
             OpprettResultat.Opprettet(requireNotNull(hent(behandlingId)))
@@ -101,44 +100,44 @@ class Vurdering1112Service(
         return null
     }
 
-    suspend fun hentRelevans(vurdering1112: Vurdering1112): RelevansVurdering? =
-        database.transaksjon { con -> RelevansRepository(con).hentAktiv(vurdering1112.id) }
+    suspend fun hentRelevans(behandling: Behandling1112): RelevansVurdering? =
+        database.transaksjon { con -> RelevansRepository(con).hentAktiv(behandling.behandlingId) }
 
-    suspend fun hentVilkår(vurdering1112: Vurdering1112): VilkarVurdering? =
-        database.transaksjon { con -> VilkarRepository(con).hentAktiv(vurdering1112.id) }
+    suspend fun hentVilkår(behandling: Behandling1112): VilkarVurdering? =
+        database.transaksjon { con -> VilkarRepository(con).hentAktiv(behandling.behandlingId) }
 
     /**
      * Siste tilbakesending fra beslutter, når behandlingen er sendt tilbake. Ellers `null`.
      */
-    suspend fun hentTilbakesending(vurdering1112: Vurdering1112): Beslutning? =
-        if (vurdering1112.status != Vurdering1112Status.SENDT_TILBAKE) null
-        else database.transaksjon { con -> BeslutningRepository(con).hentSiste(vurdering1112.id) }
+    suspend fun hentTilbakesending(behandling: Behandling1112): Beslutning? =
+        if (behandling.status != Behandling1112Status.SENDT_TILBAKE) null
+        else database.transaksjon { con -> BeslutningRepository(con).hentSiste(behandling.behandlingId) }
 
-    suspend fun handlinger(vurdering1112: Vurdering1112, navIdent: String, roller: Set<Rolle>): Handlinger =
+    suspend fun handlinger(behandling: Behandling1112, navIdent: String, roller: Set<Rolle>): Handlinger =
         database.transaksjon { con ->
             Handlinger(
-                kanVurdere = vurdering1112.status.kanVurderes && Rolle.SAKSBEHANDLER_OPPFOLGING in roller,
-                kanBeslutte = vurdering1112.status.kanBesluttes &&
+                kanVurdere = behandling.status.kanVurderes && Rolle.SAKSBEHANDLER_OPPFOLGING in roller,
+                kanBeslutte = behandling.status.kanBesluttes &&
                     Rolle.BESLUTTER in roller &&
-                    navIdent !in vurdertAv(con, vurdering1112.id),
+                    navIdent !in vurdertAv(con, behandling.behandlingId),
             )
         }
 
     /**
      * Er 11-12 ikke relevant, skal vilkårene ikke vurderes og behandlingen ikke til beslutter: en tidligere
-     * vilkårsvurdering gjøres inaktiv, og behandlingen får [Vurdering1112Status.AVSLUTTET]. Gjelder også etter tilbakesending.
+     * vilkårsvurdering gjøres inaktiv, og behandlingen får [Behandling1112Status.AVSLUTTET]. Gjelder også etter tilbakesending.
      */
-    suspend fun lagreRelevans(vurdering1112: Vurdering1112, vurdering: RelevansVurdering): LagreResultat =
+    suspend fun lagreRelevans(behandling: Behandling1112, vurdering: RelevansVurdering): LagreResultat =
         database.transaksjon { con ->
-            val repository = Vurdering1112Repository(con)
-            val låst = repository.hentOgLås(vurdering1112.id)
-            if (!låst.status.kanVurderes) return@transaksjon LagreResultat.IkkeRedigerbar(låst.status)
+            val repository = Behandling1112Repository(con)
+            val låstBehandling = repository.hentOgLåsForOppdatering(behandling.behandlingId)
+            if (!låstBehandling.status.kanVurderes) return@transaksjon LagreResultat.IkkeRedigerbar(låstBehandling.status)
 
-            RelevansRepository(con).lagre(låst.id, vurdering)
+            RelevansRepository(con).lagre(låstBehandling.behandlingId, vurdering)
             if (!vurdering.relevans.erRelevant) {
-                VilkarRepository(con).deaktiver(låst.id)
-                repository.oppdaterStatus(låst.id, Vurdering1112Status.AVSLUTTET)
-                oppdaterOppgave(con, låst.id)
+                VilkarRepository(con).deaktiver(låstBehandling.behandlingId)
+                repository.oppdaterStatus(låstBehandling.behandlingId, Behandling1112Status.AVSLUTTET)
+                oppdaterOppgave(con, låstBehandling.behandlingId)
             }
             LagreResultat.Lagret
         }
@@ -147,34 +146,34 @@ class Vurdering1112Service(
      * Lagring av vilkårsvurderingen sender behandlingen til beslutter, også etter en tilbakesending. Relevans er alltid `JA`
      * her: NEI avslutter behandlingen, så den ikke kan vurderes mer.
      */
-    suspend fun lagreVilkår(vurdering1112: Vurdering1112, vurdering: VilkarVurdering): LagreResultat =
+    suspend fun lagreVilkår(behandling: Behandling1112, vurdering: VilkarVurdering): LagreResultat =
         database.transaksjon { con ->
-            val repository = Vurdering1112Repository(con)
-            val låst = repository.hentOgLås(vurdering1112.id)
-            if (!låst.status.kanVurderes) return@transaksjon LagreResultat.IkkeRedigerbar(låst.status)
+            val repository = Behandling1112Repository(con)
+            val låstBehandling = repository.hentOgLåsForOppdatering(behandling.behandlingId)
+            if (!låstBehandling.status.kanVurderes) return@transaksjon LagreResultat.IkkeRedigerbar(låstBehandling.status)
 
-            VilkarRepository(con).lagre(låst.id, vurdering)
-            repository.oppdaterStatus(låst.id, Vurdering1112Status.TIL_BESLUTNING)
-            oppdaterOppgave(con, låst.id)
+            VilkarRepository(con).lagre(låstBehandling.behandlingId, vurdering)
+            repository.oppdaterStatus(låstBehandling.behandlingId, Behandling1112Status.TIL_BESLUTNING)
+            oppdaterOppgave(con, låstBehandling.behandlingId)
             LagreResultat.Lagret
         }
 
     /**
      * Beslutter godkjenner de aktive vurderingene. Rollen sjekkes i ruten; her sjekkes tilstand og fire øyne.
      */
-    suspend fun godkjenn(vurdering1112: Vurdering1112, beslutter: String): BesluttResultat =
+    suspend fun godkjenn(behandling: Behandling1112, beslutter: String): BesluttResultat =
         database.transaksjon { con ->
-            sjekkKanBeslutte(con, vurdering1112.id, beslutter)?.let { return@transaksjon it }
+            sjekkKanBeslutte(con, behandling.behandlingId, beslutter)?.let { return@transaksjon it }
 
             val nå = LocalDateTime.now()
-            RelevansRepository(con).beslutt(vurdering1112.id, beslutter, nå)
-            VilkarRepository(con).beslutt(vurdering1112.id, beslutter, nå)
+            RelevansRepository(con).beslutt(behandling.behandlingId, beslutter, nå)
+            VilkarRepository(con).beslutt(behandling.behandlingId, beslutter, nå)
             BeslutningRepository(con).lagre(
-                vurdering1112.id,
+                behandling.behandlingId,
                 Beslutning(Beslutningsutfall.GODKJENT, kommentar = null, besluttetAv = beslutter, tidspunkt = nå),
             )
-            Vurdering1112Repository(con).oppdaterStatus(vurdering1112.id, Vurdering1112Status.BESLUTTET)
-            oppdaterOppgave(con, vurdering1112.id)
+            Behandling1112Repository(con).oppdaterStatus(behandling.behandlingId, Behandling1112Status.BESLUTTET)
+            oppdaterOppgave(con, behandling.behandlingId)
             BesluttResultat.Utført
         }
 
@@ -182,63 +181,63 @@ class Vurdering1112Service(
      * Beslutter sender tilbake til veileder med kommentar. Vurderingene blir ikke besluttet, og veileder må lagre
      * ny vilkårsvurdering før behandlingen kan besluttes igjen.
      */
-    suspend fun sendTilbake(vurdering1112: Vurdering1112, beslutter: String, kommentar: String): BesluttResultat =
+    suspend fun sendTilbake(behandling: Behandling1112, beslutter: String, kommentar: String): BesluttResultat =
         database.transaksjon { con ->
-            sjekkKanBeslutte(con, vurdering1112.id, beslutter)?.let { return@transaksjon it }
+            sjekkKanBeslutte(con, behandling.behandlingId, beslutter)?.let { return@transaksjon it }
 
             BeslutningRepository(con).lagre(
-                vurdering1112.id,
+                behandling.behandlingId,
                 Beslutning(Beslutningsutfall.SENDT_TILBAKE, kommentar, beslutter, LocalDateTime.now()),
             )
-            Vurdering1112Repository(con).oppdaterStatus(vurdering1112.id, Vurdering1112Status.SENDT_TILBAKE)
-            oppdaterOppgave(con, vurdering1112.id)
+            Behandling1112Repository(con).oppdaterStatus(behandling.behandlingId, Behandling1112Status.SENDT_TILBAKE)
+            oppdaterOppgave(con, behandling.behandlingId)
             BesluttResultat.Utført
         }
 
     /**
      * Sender tilstanden etter endringen til aap-oppgave som siste steg i transaksjonen. Feiler kallet, rulles
-     * endringen tilbake, så behandlingen og oppgaven ikke kommer i utakt. Behandlingen er låst til vi er ferdige, så
+     * endringen tilbake, så behandlingen og oppgaven ikke kommer i utakt. Behandlingsraden er låst til vi er ferdige, så
      * hendelsene for samme behandling kommer i riktig rekkefølge.
      */
-    private suspend fun oppdaterOppgave(con: Connection, vurdering1112Id: Long) {
-        oppgaveGateway.oppdater(lagOppgavehendelse(con, vurdering1112Id))
+    private suspend fun oppdaterOppgave(con: Connection, behandlingId: UUID) {
+        oppgaveGateway.oppdater(lagOppgavehendelse(con, behandlingId))
     }
 
-    private fun lagOppgavehendelse(con: Connection, vurdering1112Id: Long): Vurdering1112OppdatertHendelse {
-        val vurdering1112 = Vurdering1112Repository(con).hentOgLås(vurdering1112Id)
+    private fun lagOppgavehendelse(con: Connection, behandlingId: UUID): Vurdering1112OppdatertHendelse {
+        val låstBehandling = Behandling1112Repository(con).hentOgLåsForOppdatering(behandlingId)
         // Bare lagret vilkårsvurdering sender behandlingen til beslutter. Relevans NEI avslutter den uten beslutter.
-        val sendtTilBeslutning = VilkarRepository(con).hentAktiv(vurdering1112Id)?.sporing
-            ?.takeIf { vurdering1112.status in HAR_VÆRT_TIL_BESLUTNING }
-        val retur = if (vurdering1112.status != Vurdering1112Status.SENDT_TILBAKE) null
-        else BeslutningRepository(con).hentSiste(vurdering1112Id)
+        val sendtTilBeslutning = VilkarRepository(con).hentAktiv(behandlingId)?.sporing
+            ?.takeIf { låstBehandling.status in HAR_VÆRT_TIL_BESLUTNING }
+        val retur = if (låstBehandling.status != Behandling1112Status.SENDT_TILBAKE) null
+        else BeslutningRepository(con).hentSiste(behandlingId)
             ?.let { Vurdering1112Retur(it.besluttetAv, it.kommentar, it.tidspunkt) }
 
         return Vurdering1112OppdatertHendelse(
-            referanse = vurdering1112.behandlingId,
-            arenasaksnummer = vurdering1112.arenasaksnummer.verdi,
-            personIdent = vurdering1112.personident.verdi,
-            opprettetTidspunkt = vurdering1112.opprettetTid,
-            status = vurdering1112.status.tilOppgavestatus(),
+            referanse = låstBehandling.behandlingId,
+            arenasaksnummer = låstBehandling.arenasaksnummer.verdi,
+            personIdent = låstBehandling.personident.verdi,
+            opprettetTidspunkt = låstBehandling.opprettetTid,
+            status = låstBehandling.status.tilOppgavestatus(),
             sendtTilBeslutningAv = sendtTilBeslutning?.vurdertAv,
             sendtTilBeslutningTidspunkt = sendtTilBeslutning?.opprettetTid,
             retur = retur,
-            vurdertAv = vurdertAv(con, vurdering1112Id).sorted(),
+            vurdertAv = vurdertAv(con, behandlingId).sorted(),
         )
     }
 
     /**
      * Låser behandlingen og returnerer et avslag, eller `null` hvis beslutter kan gå videre.
      */
-    private fun sjekkKanBeslutte(con: Connection, vurdering1112Id: Long, beslutter: String): BesluttResultat? {
-        val låst = Vurdering1112Repository(con).hentOgLås(vurdering1112Id)
-        if (!låst.status.kanBesluttes) return BesluttResultat.IkkeTilBeslutning(låst.status)
-        if (beslutter in vurdertAv(con, vurdering1112Id)) return BesluttResultat.SammeSomVurderte
+    private fun sjekkKanBeslutte(con: Connection, behandlingId: UUID, beslutter: String): BesluttResultat? {
+        val låstBehandling = Behandling1112Repository(con).hentOgLåsForOppdatering(behandlingId)
+        if (!låstBehandling.status.kanBesluttes) return BesluttResultat.IkkeTilBeslutning(låstBehandling.status)
+        if (beslutter in vurdertAv(con, behandlingId)) return BesluttResultat.SammeSomVurderte
         return null
     }
 
     // Fire øyne: hvem som har gjort de aktive vurderingene. Kelvin teller ikke som person.
-    private fun vurdertAv(con: Connection, vurdering1112Id: Long): Set<String> = setOfNotNull(
-        RelevansRepository(con).hentAktiv(vurdering1112Id)?.sporing?.vurdertAv,
-        VilkarRepository(con).hentAktiv(vurdering1112Id)?.sporing?.vurdertAv,
+    private fun vurdertAv(con: Connection, behandlingId: UUID): Set<String> = setOfNotNull(
+        RelevansRepository(con).hentAktiv(behandlingId)?.sporing?.vurdertAv,
+        VilkarRepository(con).hentAktiv(behandlingId)?.sporing?.vurdertAv,
     ) - VurdertAv.KELVIN
 }
