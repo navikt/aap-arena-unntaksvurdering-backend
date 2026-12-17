@@ -9,6 +9,9 @@ metadata:
 spec:
   image: {{image}}
   port: 8080
+  replicas:
+    min: 2
+    max: 2
   ingresses:
     - https://aap-unntaksvurdering.intern.dev.nav.no
   resources:
@@ -83,6 +86,8 @@ spec:
         - host: pdl-api.dev-fss-pub.nais.io
         - host: dokarkiv-q2.dev-fss-pub.nais.io
   env:
+    - name: DB_POOL_SIZE # db-f1-micro har få connections; 3 poder under deploy × 5 = 15
+      value: "5"
     - name: TILLATTE_TRIGGERE # Apper som kan opprette 11-12-vurderinger (azp_name), kommaseparert
       value: "dev-gcp:nais:azure-token-generator"
     - name: INTEGRASJON_TILGANG_URL

@@ -18,9 +18,13 @@ object AppConfig {
         configForKey("TILLATTE_TRIGGERE").orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 }
 
-data class DbConfig(val jdbcUrl: String) {
+data class DbConfig(val jdbcUrl: String, val maksPoolstørrelse: Int = 10) {
     companion object {
         // Nais setter DB_JDBC_URL (med brukernavn, passord og SSL) fordi manifestet bruker envVarPrefix: DB
-        fun fraMiljø() = DbConfig(jdbcUrl = requiredConfigForKey("DB_JDBC_URL"))
+        fun fraMiljø() = DbConfig(
+            jdbcUrl = requiredConfigForKey("DB_JDBC_URL"),
+            // db-f1-micro i dev har rundt 22 ledige connections, og deploy kjører én pod ekstra en kort stund
+            maksPoolstørrelse = configForKey("DB_POOL_SIZE")?.toInt() ?: 10,
+        )
     }
 }
