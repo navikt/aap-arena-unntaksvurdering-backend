@@ -28,6 +28,7 @@ import no.nav.aap.unntaksvurdering.database.Database
 import no.nav.aap.unntaksvurdering.jobb.Kjøring
 import no.nav.aap.unntaksvurdering.jobb.LederGateway
 import no.nav.aap.unntaksvurdering.jobb.OpprettKandidaterJobb
+import no.nav.aap.unntaksvurdering.jobb.tilDto
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGatewayImpl
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveIkkeOppdatertException
@@ -119,9 +120,7 @@ private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service, jo
     routing {
         post("/dev/11-12/jobb/opprett-kandidater") {
             when (val kjøring = jobb.kjørÉnGang()) {
-                is Kjøring.Ferdig -> call.respond(
-                    DevKjøringDto(kjøring.opprettet, kjøring.hoppetOver, kjøring.feilet.map { it.arenasaksnummer.verdi })
-                )
+                is Kjøring.Ferdig -> call.respond(kjøring.tilDto())
                 Kjøring.IkkeLeder, Kjøring.Avbrutt ->
                     call.svarFeil(HttpStatusCode.ServiceUnavailable, "Jobben ble ikke kjørt: $kjøring. Se loggen.")
             }
@@ -140,7 +139,6 @@ private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service, jo
 }
 
 private data class DevSakDto(val behandlingId: String, val arenasaksnummer: String, val status: String)
-private data class DevKjøringDto(val opprettet: Int, val hoppetOver: Int, val feilet: List<String>)
 
 private fun Behandling1112.tilDevDto() = DevSakDto(behandlingId.toString(), arenasaksnummer.verdi, status.name)
 

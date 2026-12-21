@@ -127,12 +127,15 @@ class AppTest {
         System.setProperty("TILLATTE_TRIGGERE", trigger)
     }
 
-    private fun testApp(test: suspend ApplicationTestBuilder.(HttpClient, DataSource) -> Unit) = testApplication {
+    private fun testApp(
+        erDev: Boolean = false,
+        test: suspend ApplicationTestBuilder.(HttpClient, DataSource) -> Unit,
+    ) = testApplication {
         val dataSource = nyDatabase()
         application {
             server(
                 dataSource, arenaoppslagGateway, tilgangGateway, pdlGateway, ansattInfoGateway, oppgaveGateway,
-                ikkeLeder, texasKlient,
+                ikkeLeder, texasKlient, erDev,
             )
         }
         val client = createClient { install(ContentNegotiation) { jackson() } }
@@ -449,6 +452,23 @@ class AppTest {
     fun `gir 401 uten token`() = testApp { client, _ ->
         assertThat(client.get("/api/11-12/$sakMedTilgang").status).isEqualTo(HttpStatusCode.Unauthorized)
     }
+
+    @Test
+    fun `endepunktet som kjører den nattlige jobben finnes ikke i prod`() = testApp { client, _ ->
+        val svar = client.post("/api/dev/jobb/opprett-kandidater") { bearerAuth(m2mToken(trigger)) }
+        assertThat(svar.status).isEqualTo(HttpStatusCode.NotFound)
+    }
+
+    @Test
+    fun `i dev kjører en trigger den nattlige jobben, også på en pod som ikke er leder`() =
+        testApp(erDev = true) { client, _ ->
+            val medSaksbehandler = client.post("/api/dev/jobb/opprett-kandidater") { bearerAuth(saksbehandlerToken()) }
+            assertThat(medSaksbehandler.status).isEqualTo(HttpStatusCode.Forbidden)
+
+            val medTrigger = client.post("/api/dev/jobb/opprett-kandidater") { bearerAuth(m2mToken(trigger)) }
+            assertThat(medTrigger.status).isEqualTo(HttpStatusCode.OK)
+            assertThat(medTrigger.bodyAsText()).isEqualTo("""{"opprettet":0,"hoppetOver":0,"feilet":[]}""")
+        }
 
     @Test
     fun `oppgave får hendelse ved opprettelse, når behandlingen sendes til beslutter og når den godkjennes`() =

@@ -86,12 +86,15 @@ class OpprettKandidaterJobb(
         return kjøring
     }
 
-    internal suspend fun kjørÉnGang(): Kjøring {
-        val erLeder = prøv("Kunne ikke spørre elector om hvem som er leder") { lederGateway.erLeder() }
-            ?: return Kjøring.Avbrutt
-        if (!erLeder) {
-            logger.info("Poden er ikke leder, så en annen pod oppretter kandidatene")
-            return Kjøring.IkkeLeder
+    /** [sjekkLeder] er `false` ved manuell kjøring, som skal virke uansett hvilken pod kallet treffer. */
+    internal suspend fun kjørÉnGang(sjekkLeder: Boolean = true): Kjøring {
+        if (sjekkLeder) {
+            val erLeder = prøv("Kunne ikke spørre elector om hvem som er leder") { lederGateway.erLeder() }
+                ?: return Kjøring.Avbrutt
+            if (!erLeder) {
+                logger.info("Poden er ikke leder, så en annen pod oppretter kandidatene")
+                return Kjøring.IkkeLeder
+            }
         }
         val kandidater = prøv("Kunne ikke hente kandidater fra arenaoppslag") {
             arenaoppslagGateway.hentUnntaksvurderingskandidater()

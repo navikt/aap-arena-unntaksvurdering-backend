@@ -135,6 +135,10 @@ dokumentasjon.
 `jobb/OpprettKandidaterJobb` kjører kl. 03:00 norsk tid og oppretter behandlinger for kandidatene fra arenaoppslag
 (`GET /api/v1/unntaksvurderingskandidater`, M2M-token).
 
+- **Bare i dev inntil videre.** `server()` starter jobben bare når `Miljø.erDev()` (`NAIS_CLUSTER_NAME` er
+  `dev-*`). Ellers, også lokalt og i tester, startes den ikke. I dev kan den kjøres manuelt med
+  `POST /api/dev/jobb/opprett-kandidater` og M2M-token fra en app i `TILLATTE_TRIGGERE` (azure-token-generator).
+  Den manuelle kjøringen spør ikke elector og prøver ikke igjen. Endepunktet finnes ikke i prod.
 - **Bare lederen kjører den.** `leaderElection: true` i manifestene. `NaisLederGateway` spør elector
   (`ELECTOR_GET_URL`) rett før hver kjøring, fordi lederen kan bytte etter oppstart.
 - **Én behandling per vedtak.** Behandlingen lagrer gjeldende vedtak (`arena_vedtak_id`). Saken får ikke ny
@@ -179,7 +183,8 @@ Bare i `TestApp`, aldri i prod (koden ligger i testkildene):
 - **Dev-endepunkt** uten token: `POST localhost:8089/dev/11-12/{saksnummer}/opprett` oppretter en ny behandling, som triggeren ellers gjør.
   `POST localhost:8089/dev/11-12/jobb/opprett-kandidater` kjører den nattlige jobben én gang mot fake-kandidatene
   (`2024-201`, `2024-202` og testbehandlingen `2024-101`, som hoppes over).
-- Legg ikke dev-endepunkter eller testdata i `app/src/main`.
+- Legg ikke testdata i `app/src/main`. Dev-endepunkter hører hjemme i `TestApp`. Unntaket er
+  `/api/dev/jobb/opprett-kandidater` (se Nattlig jobb), som bare registreres når `Miljø.erDev()` og krever token.
 
 ## Kjerneregler
 
