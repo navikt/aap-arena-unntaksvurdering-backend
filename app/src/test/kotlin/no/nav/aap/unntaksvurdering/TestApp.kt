@@ -23,7 +23,12 @@ import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
 import no.nav.aap.unntaksvurdering.ansatt.AnsattNavnOgEnhet
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
+import no.nav.aap.unntaksvurdering.arenaoppslag.Unntaksvurderingskandidat
 import no.nav.aap.unntaksvurdering.database.Database
+import no.nav.aap.unntaksvurdering.jobb.Kjøring
+import no.nav.aap.unntaksvurdering.jobb.LederGateway
+import no.nav.aap.unntaksvurdering.jobb.OpprettKandidaterJobb
+import no.nav.aap.unntaksvurdering.jobb.tilDto
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGatewayImpl
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveIkkeOppdatertException
@@ -46,6 +51,7 @@ import no.nav.aap.unntaksvurdering.vurdering1112.OpprettResultat
 import no.nav.aap.unntaksvurdering.vurdering1112.Sporing
 import no.nav.aap.unntaksvurdering.vurdering1112.Behandling1112
 import no.nav.aap.unntaksvurdering.vurdering1112.Vurdering1112Service
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Date
 import kotlin.time.Duration.Companion.hours
@@ -97,24 +103,35 @@ fun main() {
             pdlGateway = LokaleFakes.pdl,
             ansattInfoGateway = LokaleFakes.ansattInfo,
             oppgaveGateway = oppgaveGateway,
+            lederGateway = LokaleFakes.leder,
             texasHttpClient = LokaleFakes.texas,
         )
-        devRoutes(vurdering1112Service)
+        devRoutes(vurdering1112Service, OpprettKandidaterJobb(vurdering1112Service, arenaoppslagGateway, LokaleFakes.leder))
     }.start(wait = true)
 }
 
 /**
- * Bare i TestApp: oppretter en 11-12-vurdering uten token, som triggeren ellers gjør med M2M-token.
- * Eksempel: `curl -XPOST localhost:8089/dev/11-12/2024-200/opprett`
+ * Bare i TestApp, uten token:
+ * - oppretter en 11-12-vurdering, som triggeren ellers gjør med M2M-token.
+ *   Eksempel: `curl -XPOST localhost:8089/dev/11-12/2024-200/opprett`
+ * - kjører den nattlige jobben én gang, uten nye forsøk. Eksempel: `curl -XPOST localhost:8089/dev/11-12/jobb/opprett-kandidater`
  */
-private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service) {
+private fun Application.devRoutes(vurdering1112Service: Vurdering1112Service, jobb: OpprettKandidaterJobb) {
     routing {
+        post("/dev/11-12/jobb/opprett-kandidater") {
+            when (val kjøring = jobb.kjørÉnGang()) {
+                is Kjøring.Ferdig -> call.respond(kjøring.tilDto())
+                Kjøring.IkkeLeder, Kjøring.Avbrutt ->
+                    call.svarFeil(HttpStatusCode.ServiceUnavailable, "Jobben ble ikke kjørt: $kjøring. Se loggen.")
+            }
+        }
         post("/dev/11-12/{saksnummer}/opprett") {
             val saksnummer = Arenasaksnummer.fraString(call.parameters["saksnummer"])
                 ?: return@post call.svarFeil(HttpStatusCode.BadRequest, "Saksnummer må ha formatet år-løpenummer")
             when (val resultat = vurdering1112Service.opprett(saksnummer)) {
                 is OpprettResultat.Opprettet -> call.respond(HttpStatusCode.Created, resultat.behandling.tilDevDto())
                 is OpprettResultat.ÅpenBehandlingFinnes -> call.respond(HttpStatusCode.OK, resultat.behandling.tilDevDto())
+                is OpprettResultat.VedtaketErBehandlet -> call.respond(HttpStatusCode.OK, resultat.behandling.tilDevDto())
                 OpprettResultat.SakFinnesIkkeIArena -> call.svarFeil(HttpStatusCode.NotFound, "Fant ikke saken i Arena")
             }
         }
@@ -288,6 +305,24 @@ private object LokaleFakes {
             else -> Personident.fraString(FNR_MED_TILGANG)
         }
 
+        // Testsakene er med, så jobben hopper over dem fordi de har en åpen behandling
+        override suspend fun hentUnntaksvurderingskandidater() = listOf(
+            "2024-201" to 20101L,
+            "2024-202" to 20201L,
+            TESTSAK_ÅPEN to 10101L,
+        ).map { (saksnummer, vedtakId) ->
+            Unntaksvurderingskandidat(
+                requireNotNull(Arenasaksnummer.fraString(saksnummer)),
+                vedtakId,
+                LocalDate.now().plusWeeks(6),
+            )
+        }
+
+        override fun close() {}
+    }
+
+    val leder = object : LederGateway {
+        override suspend fun erLeder() = true
         override fun close() {}
     }
 

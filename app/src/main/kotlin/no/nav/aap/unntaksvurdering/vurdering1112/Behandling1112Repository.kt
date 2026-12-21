@@ -5,6 +5,7 @@ import org.intellij.lang.annotations.Language
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
+import java.sql.Types
 import java.time.LocalDateTime
 import java.util.UUID
 
@@ -23,6 +24,13 @@ class Behandling1112Repository(private val connection: Connection) {
             stmt.executeQuery().use { rs -> generateSequence { if (rs.next()) tilBehandling1112(rs) else null }.toList() }
         }
 
+    fun hentForVedtak(arenasaksnummer: Arenasaksnummer, arenaVedtakId: Long): Behandling1112? =
+        connection.prepareStatement("$selectKolonner WHERE arenasaksnummer = ? AND arena_vedtak_id = ?").use { stmt ->
+            stmt.setString(1, arenasaksnummer.verdi)
+            stmt.setLong(2, arenaVedtakId)
+            stmt.executeQuery().use { rs -> if (rs.next()) tilBehandling1112(rs) else null }
+        }
+
     /**
      * Låser behandlingsraden til transaksjonen er ferdig. Brukes før tilstanden sjekkes og endres, så to samtidige
      * kall (f.eks. beslutt og ny vurdering) ikke begge går gjennom sjekken.
@@ -36,7 +44,12 @@ class Behandling1112Repository(private val connection: Connection) {
             }
         }
 
-    fun opprett(arenasaksnummer: Arenasaksnummer, personident: Personident, tidspunkt: LocalDateTime): UUID {
+    fun opprett(
+        arenasaksnummer: Arenasaksnummer,
+        personident: Personident,
+        tidspunkt: LocalDateTime,
+        arenaVedtakId: Long? = null,
+    ): UUID {
         val behandlingId = UUID.randomUUID()
         connection.prepareStatement(insert).use { stmt ->
             stmt.setObject(1, behandlingId)
@@ -44,6 +57,7 @@ class Behandling1112Repository(private val connection: Connection) {
             stmt.setString(3, personident.verdi)
             stmt.setString(4, Behandling1112Status.ÅPEN.name)
             stmt.setTimestamp(5, Timestamp.valueOf(tidspunkt))
+            stmt.setObject(6, arenaVedtakId, Types.BIGINT)
             stmt.executeUpdate()
         }
         return behandlingId
@@ -63,17 +77,20 @@ class Behandling1112Repository(private val connection: Connection) {
         personident = requireNotNull(Personident.fraString(rs.getString("personident"))),
         status = Behandling1112Status.valueOf(rs.getString("status")),
         opprettetTid = rs.getTimestamp("opprettet_tid").toLocalDateTime(),
+        arenaVedtakId = rs.getLong("arena_vedtak_id").takeUnless { rs.wasNull() },
     )
 
     private companion object {
         @Language("PostgreSQL")
-        val selectKolonner =
-            "SELECT behandling_id, arenasaksnummer, personident, status, opprettet_tid FROM behandling_11_12"
+        val selectKolonner = """
+            SELECT behandling_id, arenasaksnummer, personident, status, opprettet_tid, arena_vedtak_id
+            FROM behandling_11_12
+        """.trimIndent()
 
         @Language("PostgreSQL")
         val insert = """
-            INSERT INTO behandling_11_12 (behandling_id, arenasaksnummer, personident, status, opprettet_tid)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO behandling_11_12 (behandling_id, arenasaksnummer, personident, status, opprettet_tid, arena_vedtak_id)
+            VALUES (?, ?, ?, ?, ?, ?)
         """.trimIndent()
     }
 }

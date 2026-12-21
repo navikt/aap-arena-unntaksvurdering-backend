@@ -20,6 +20,8 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.request.path
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.launch
+import no.nav.aap.komponenter.miljo.Miljø
 import no.nav.aap.komponenter.server.auth.IdentityProvider
 import no.nav.aap.komponenter.server.authentication
 import no.nav.aap.unntaksvurdering.Metrics.prometheus
@@ -29,6 +31,10 @@ import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGatewayImpl
 import no.nav.aap.unntaksvurdering.arenaoppslag.arenaRoutes
 import no.nav.aap.unntaksvurdering.database.Database
+import no.nav.aap.unntaksvurdering.jobb.LederGateway
+import no.nav.aap.unntaksvurdering.jobb.NaisLederGateway
+import no.nav.aap.unntaksvurdering.jobb.OpprettKandidaterJobb
+import no.nav.aap.unntaksvurdering.jobb.devJobbRoutes
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGatewayImpl
 import no.nav.aap.unntaksvurdering.pdl.PdlGateway
@@ -58,6 +64,7 @@ fun main() {
             pdlGateway = PdlGatewayImpl(),
             ansattInfoGateway = AnsattInfoGatewayImpl(),
             oppgaveGateway = OppgaveGatewayImpl(),
+            lederGateway = NaisLederGateway(),
         )
     }).start(wait = true)
 }
@@ -69,7 +76,10 @@ fun Application.server(
     pdlGateway: PdlGateway,
     ansattInfoGateway: AnsattInfoGateway,
     oppgaveGateway: OppgaveGateway,
+    lederGateway: LederGateway,
     texasHttpClient: HttpClient? = null,
+    // Den nattlige jobben og dev-endepunktet for den er bare skrudd på i dev inntil videre
+    erDev: Boolean = Miljø.erDev(),
 ) {
     Database.migrer(dataSource)
     val database = Database(dataSource)
@@ -92,6 +102,7 @@ fun Application.server(
     authentication(listOf(IdentityProvider.ENTRA_ID), texasHttpClient)
 
     val vurdering1112Service = Vurdering1112Service(database, arenaoppslagGateway, oppgaveGateway)
+    val opprettKandidaterJobb = OpprettKandidaterJobb(vurdering1112Service, arenaoppslagGateway, lederGateway)
 
     routing {
         actuator()
@@ -99,6 +110,7 @@ fun Application.server(
             route("/api") {
                 arenaRoutes(arenaoppslagGateway, tilgangGateway)
                 vurdering1112Routes(vurdering1112Service, tilgangGateway, pdlGateway, ansattInfoGateway, AppConfig.tillatteTriggere())
+                if (erDev) devJobbRoutes(opprettKandidaterJobb, AppConfig.tillatteTriggere())
             }
         }
     }
@@ -110,5 +122,9 @@ fun Application.server(
         pdlGateway.close()
         ansattInfoGateway.close()
         oppgaveGateway.close()
+        lederGateway.close()
     }
+
+    // Kjører i applikasjonens scope og stoppes sammen med den
+    if (erDev) launch { opprettKandidaterJobb.kjørHverNatt() }
 }

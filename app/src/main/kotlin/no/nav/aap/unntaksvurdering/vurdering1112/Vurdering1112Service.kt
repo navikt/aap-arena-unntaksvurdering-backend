@@ -20,6 +20,9 @@ import java.util.UUID
 sealed interface OpprettResultat {
     data class Opprettet(val behandling: Behandling1112) : OpprettResultat
     data class ÅpenBehandlingFinnes(val behandling: Behandling1112) : OpprettResultat
+
+    /** Saken har hatt en behandling for samme vedtak i Arena, uansett status. */
+    data class VedtaketErBehandlet(val behandling: Behandling1112) : OpprettResultat
     data object SakFinnesIkkeIArena : OpprettResultat
 }
 
@@ -62,9 +65,12 @@ class Vurdering1112Service(
     /**
      * Oppretter ny behandling når [sjekkKanOpprette] godtar det.
      * Ny behandling får automatisk relevansvurdering [Relevans1112.JA] fra [VurdertAv.KELVIN].
+     *
+     * @param arenaVedtakId gjeldende vedtak i Arena, satt av den nattlige jobben. Saken får bare én behandling per
+     * vedtak, også når den forrige er avsluttet. Triggeren kjenner ikke vedtaket og sender `null`.
      */
-    suspend fun opprett(arenasaksnummer: Arenasaksnummer): OpprettResultat {
-        sjekkKanOpprette(arenasaksnummer)?.let { return it }
+    suspend fun opprett(arenasaksnummer: Arenasaksnummer, arenaVedtakId: Long? = null): OpprettResultat {
+        sjekkKanOpprette(arenasaksnummer, arenaVedtakId)?.let { return it }
 
         // Hentes før transaksjonen, så vi ikke holder en connection mens vi venter på arenaoppslag
         val personident = arenaoppslagGateway.hentPersonidentForSak(arenasaksnummer)
@@ -74,7 +80,7 @@ class Vurdering1112Service(
             val behandlingId = database.transaksjon { con ->
                 val nå = LocalDateTime.now()
                 val repository = Behandling1112Repository(con)
-                val behandlingId = repository.opprett(arenasaksnummer, personident, nå)
+                val behandlingId = repository.opprett(arenasaksnummer, personident, nå, arenaVedtakId)
                 RelevansRepository(con).lagre(
                     behandlingId,
                     RelevansVurdering(Relevans1112.JA, begrunnelse = null, Sporing(VurdertAv.KELVIN, nå)),
@@ -86,7 +92,7 @@ class Vurdering1112Service(
         } catch (e: SQLException) {
             // To samtidige kall for samme arenasak: databasen stopper det ene, og vi svarer med den som ble laget
             if (e.sqlState != UNIK_CONSTRAINT_BRUDD) throw e
-            requireNotNull(sjekkKanOpprette(arenasaksnummer))
+            requireNotNull(sjekkKanOpprette(arenasaksnummer, arenaVedtakId))
         }
     }
 
@@ -94,11 +100,17 @@ class Vurdering1112Service(
      * Avslag når saken ikke kan få en ny behandling, ellers `null`. Nye vilkår for opprettelse (f.eks. tilstanden
      * til saken i Arena) legges til her.
      */
-    private suspend fun sjekkKanOpprette(arenasaksnummer: Arenasaksnummer): OpprettResultat? {
-        hentAlle(arenasaksnummer).firstOrNull { !it.status.erAvsluttet }
-            ?.let { return OpprettResultat.ÅpenBehandlingFinnes(it) }
-        return null
-    }
+    private suspend fun sjekkKanOpprette(arenasaksnummer: Arenasaksnummer, arenaVedtakId: Long?): OpprettResultat? =
+        database.transaksjon { con ->
+            val repository = Behandling1112Repository(con)
+            repository.hentAlle(arenasaksnummer).firstOrNull { !it.status.erAvsluttet }
+                ?.let { return@transaksjon OpprettResultat.ÅpenBehandlingFinnes(it) }
+            // Kandidaten står i lista fra arenaoppslag til Arena har vedtak for neste periode. Uten denne sjekken
+            // ville saken fått en ny behandling hver natt etter at den forrige ble besluttet eller avsluttet.
+            arenaVedtakId?.let { repository.hentForVedtak(arenasaksnummer, it) }
+                ?.let { return@transaksjon OpprettResultat.VedtaketErBehandlet(it) }
+            null
+        }
 
     suspend fun hentRelevans(behandling: Behandling1112): RelevansVurdering? =
         database.transaksjon { con -> RelevansRepository(con).hentAktiv(behandling.behandlingId) }

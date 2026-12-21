@@ -63,6 +63,8 @@ data class Behandling1112(
     val personident: Personident,
     val status: Behandling1112Status,
     val opprettetTid: LocalDateTime,
+    /** Gjeldende vedtak i Arena da den nattlige jobben opprettet behandlingen. `null` når triggeren opprettet den. */
+    val arenaVedtakId: Long? = null,
 )
 
 /**

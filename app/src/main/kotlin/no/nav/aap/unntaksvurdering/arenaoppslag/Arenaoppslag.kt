@@ -3,6 +3,7 @@ package no.nav.aap.unntaksvurdering.arenaoppslag
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.expectSuccess
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -31,8 +32,11 @@ import no.nav.aap.unntaksvurdering.Personident
 import no.nav.aap.unntaksvurdering.tilgang.TilgangGateway
 import no.nav.aap.unntaksvurdering.tilgang.medTilgangTilPerson
 import no.nav.aap.unntaksvurdering.vurdering1112.Arenasaksnummer
+import org.slf4j.LoggerFactory
 import org.slf4j.MDC
+import java.time.LocalDate
 import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
 
 interface ArenaoppslagGateway : AutoCloseable {
     suspend fun harHistorikk(personident: Personident, token: OidcToken): HarHistorikkResponse
@@ -41,7 +45,22 @@ interface ArenaoppslagGateway : AutoCloseable {
      * Personen bak arenasaken, eller `null` hvis saken ikke finnes.
      */
     suspend fun hentPersonidentForSak(arenasaksnummer: Arenasaksnummer): Personident?
+
+    /**
+     * Saker som snart trenger en vurdering av unntak etter § 11-12, regnet ut av arenaoppslag ved hvert kall.
+     */
+    suspend fun hentUnntaksvurderingskandidater(): List<Unntaksvurderingskandidat>
 }
+
+/**
+ * @property frist datoen som gjorde saken til kandidat: ordinær maksdato, eller til-dato for gjeldende vedtak når
+ * unntak allerede er innvilget. Kandidaten forsvinner fra lista fra arenaoppslag dagen etter fristen.
+ */
+data class Unntaksvurderingskandidat(
+    val arenasaksnummer: Arenasaksnummer,
+    val arenaVedtakId: Long,
+    val frist: LocalDate,
+)
 
 // Kaller med saksbehandlers OBO-token når vi har det, slik arena-visningsklienten gjør. Da ser arenaoppslag hvem
 // som spør. /api/v1/person/historikk sjekker ikke tilgang selv, så vi sjekker mot aap-tilgang først.
@@ -83,12 +102,60 @@ class ArenaoppslagGatewayImpl(
         }
     }
 
+    override suspend fun hentUnntaksvurderingskandidater(): List<Unntaksvurderingskandidat> {
+        val m2mToken = runInterruptible(Dispatchers.IO) {
+            requireNotNull(m2mTokenProvider.getToken(scope, null)) { "Mottok ikke M2M-token for aap-arenaoppslag" }
+        }
+        val respons = httpClient.get("$baseUrl/api/v1/unntaksvurderingskandidater") {
+            bearerAuth(m2mToken.token())
+            header("Nav-CallId", MDC.get(MdcKeys.CallId) ?: UUID.randomUUID().toString())
+            // arenaoppslag går gjennom alle løpende vedtak, så kallet tar lengre tid enn vanlige oppslag
+            timeout { requestTimeoutMillis = KANDIDATER_TIDSAVBRUDD.inWholeMilliseconds }
+            // Ellers tar Ktor med svarteksten i exceptionen, og den logges av jobben
+            expectSuccess = false
+        }
+        check(respons.status == HttpStatusCode.OK) { "Uventet svar fra arenaoppslag: ${respons.status}" }
+        val svar: KandidaterSvar = respons.body()
+        return svar.kandidater.mapNotNull { it.tilKandidat() }
+    }
+
     override fun close() = httpClient.close()
 }
+
+private val KANDIDATER_TIDSAVBRUDD = 1.minutes
 
 // Bare feltene vi trenger fra ArenaSakMedVedtakResponse, så endringer i resten av kontrakten ikke påvirker oss
 private data class ArenaSakSvar(val person: ArenaSakPersonSvar)
 private data class ArenaSakPersonSvar(val fodselsnummer: String)
+
+// Bare feltene vi trenger fra UnntaksvurderingskandidaterResponse. Kontrakten er ikke publisert med typen ennå.
+private data class KandidaterSvar(val kandidater: List<KandidatSvar>)
+private data class KandidatSvar(
+    val saksnummer: String,
+    val kvotetype: String,
+    val maxdatoOrdinaer: LocalDate,
+    val gjeldendeVedtak: GjeldendeVedtakSvar,
+) {
+    fun tilKandidat(): Unntaksvurderingskandidat? {
+        val arenasaksnummer = Arenasaksnummer.fraString(saksnummer)
+        val frist = when (kvotetype) {
+            "ORDINAER" -> maxdatoOrdinaer
+            "UNNTAK" -> gjeldendeVedtak.tilDato
+            else -> null
+        }
+        if (arenasaksnummer == null || frist == null) {
+            logger.warn(
+                "Hopper over kandidat fra arenaoppslag med ukjent saksnummerformat eller kvotetype. Saksnummer={}, kvotetype={}",
+                saksnummer, kvotetype,
+            )
+            return null
+        }
+        return Unntaksvurderingskandidat(arenasaksnummer, gjeldendeVedtak.vedtakId, frist)
+    }
+}
+private data class GjeldendeVedtakSvar(val vedtakId: Long, val tilDato: LocalDate)
+
+private val logger = LoggerFactory.getLogger(ArenaoppslagGateway::class.java)
 
 data class ArenaHistorikkRequest(val personident: String)
 data class ArenaHistorikkResponse(val harHistorikk: Boolean)

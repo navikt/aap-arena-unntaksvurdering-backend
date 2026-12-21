@@ -4,7 +4,8 @@ Enkel Ktor-backend for unntaksvurdering etter folketrygdloven § 11-12 (AAP). Kj
 prod-gcp) med egen Postgres-database. Kalles fra `aap-saksbehandling` med saksbehandlers OBO-token.
 
 **Dette er ikke behandlingsflyt eller postmottak.** Appen har ingen motor, ingen flyt, ingen steg, ingen
-avklaringsbehov, ingen jobber og ingen `RepositoryRegistry`/`GatewayProvider`. Ikke innfør Kelvin-biblioteker som
+avklaringsbehov og ingen `RepositoryRegistry`/`GatewayProvider`. Den eneste jobben er den nattlige i `jobb/`, som er
+en coroutine og ikke bruker `motor`. Ikke innfør Kelvin-biblioteker som
 `motor`, `dbconnect` eller `dbmigrering`. Kopierer du mønstre fra de appene, ta bare med selve ideen (grunnlag,
 vurdering, fakes) og tilpass den til den enkle strukturen her.
 
@@ -46,6 +47,7 @@ app/src/main/kotlin/no/nav/aap/unntaksvurdering/
   pdl/                   PdlGateway: alle folkeregisteridenter til en person
   ansatt/                AnsattInfoGateway: navn (NOM) og enhet (Norg2) for vurdert av og besluttet av
   oppgave/               OppgaveGateway: sender statusendringer til aap-oppgave
+  jobb/                  Nattlig jobb som oppretter behandlinger for kandidatene fra arenaoppslag, og LederGateway
   vurdering1112/         behandlingen av 11-12: domene, repository, service, alle /api/11-12-ruter
   relevans/              Skjema 1: grunnlag og vurdering for om 11-12 er relevant
   vilkar/                Skjema 2: grunnlag og vurdering for vilkårene i 11-12
@@ -75,7 +77,8 @@ dokumentasjon.
 - **Behandling** (`behandling_11_12`): knyttet til en sak med arenasaksnummer.
   Tilsvarer en behandling i behandlingsflyt og identifiseres utad med `behandlingId` (UUID). En sak kan ha
   flere, men **bare én som ikke er `BESLUTTET` eller `AVSLUTTET`** (partiell unik indeks i databasen).
-  Opprettes av en ekstern trigger med M2M-token (`POST /api/11-12/{saksnummer}/opprett`). Finnes en åpen
+  Opprettes av den nattlige jobben (se under), eller av en ekstern trigger med M2M-token
+  (`POST /api/11-12/{saksnummer}/opprett`). Finnes en åpen
   behandling, svarer vi 200 med den. Nye vilkår for opprettelse legges i `Vurdering1112Service.sjekkKanOpprette`.
   Personident hentes fra arenaoppslag ved opprettelse, lagres på behandlingen og brukes i all tilgangskontroll.
 - **Arenasaksnummer og behandlingId er nøkkelen** i endepunktene: `GET /api/11-12/{saksnummer}` lister
@@ -127,6 +130,30 @@ dokumentasjon.
   senere.
 - **Ikke bygd ennå** (se flyten i teamets skisse): arkivering i Joark, vedtak i Arena og brevbestilling.
 
+### Nattlig jobb
+
+`jobb/OpprettKandidaterJobb` kjører kl. 03:00 norsk tid og oppretter behandlinger for kandidatene fra arenaoppslag
+(`GET /api/v1/unntaksvurderingskandidater`, M2M-token).
+
+- **Bare i dev inntil videre.** `server()` starter jobben bare når `Miljø.erDev()` (`NAIS_CLUSTER_NAME` er
+  `dev-*`). Ellers, også lokalt og i tester, startes den ikke. I dev kan den kjøres manuelt med
+  `POST /api/dev/jobb/opprett-kandidater` og M2M-token fra en app i `TILLATTE_TRIGGERE` (azure-token-generator).
+  Den manuelle kjøringen spør ikke elector og prøver ikke igjen. Endepunktet finnes ikke i prod.
+- **Bare lederen kjører den.** `leaderElection: true` i manifestene. `NaisLederGateway` spør elector
+  (`ELECTOR_GET_URL`) rett før hver kjøring, fordi lederen kan bytte etter oppstart.
+- **Én behandling per vedtak.** Behandlingen lagrer gjeldende vedtak (`arena_vedtak_id`). Saken får ikke ny
+  behandling for samme vedtak, heller ikke når den forrige er avsluttet (`OpprettResultat.VedtaketErBehandlet`).
+  Uten dette ville saken fått ny behandling hver natt til Arena har vedtak for neste periode. Behandlinger fra
+  triggeren har ikke vedtak.
+- **Nye forsøk.** Feiler en kandidat, eller feiler kallet til elector eller arenaoppslag, prøver jobben igjen
+  hver time opptil 3 ganger, deretter neste natt. Det er trygt fordi vedtaket hindrer duplikater.
+- **Varsling.** Feilet kandidat med frist innen 3 dager logges som `ERROR` ved hvert forsøk. Når jobben gir opp,
+  telles de som fortsatt feiler, i `unntaksvurdering_kandidat_frist_naer_feilet_total`. Feil som går over ved et nytt
+  forsøk, gir altså ikke varsel. `unntaksvurdering_kandidat_total{utfall}` teller forsøk, ikke kandidater.
+  `unntaksvurdering_jobb_siste_vellykkede_kjoring_seconds`
+  er tidspunktet for siste kjøring uten feil, bare satt på lederen. Den er 0 etter omstart til neste vellykkede kjøring.
+- Tapte kjøringer (ingen pod kl. 03:00) tas ikke igjen; kandidaten står i lista til fristen er passert.
+
 ## Kommandoer
 
 ```bash
@@ -154,7 +181,10 @@ Bare i `TestApp`, aldri i prod (koden ligger i testkildene):
 - **Testbehandlinger** opprettes ved oppstart hvis de ikke finnes: `2024-101` (`ÅPEN`), `2024-102` (`TIL_BESLUTNING`) og
   `2024-103` (`SENDT_TILBAKE`). Veileder er `Z999999` og beslutter `Z888888`, som tokenene som skrives ut.
 - **Dev-endepunkt** uten token: `POST localhost:8089/dev/11-12/{saksnummer}/opprett` oppretter en ny behandling, som triggeren ellers gjør.
-- Legg ikke dev-endepunkter eller testdata i `app/src/main`.
+  `POST localhost:8089/dev/11-12/jobb/opprett-kandidater` kjører den nattlige jobben én gang mot fake-kandidatene
+  (`2024-201`, `2024-202` og testbehandlingen `2024-101`, som hoppes over).
+- Legg ikke testdata i `app/src/main`. Dev-endepunkter hører hjemme i `TestApp`. Unntaket er
+  `/api/dev/jobb/opprett-kandidater` (se Nattlig jobb), som bare registreres når `Miljø.erDev()` og krever token.
 
 ## Kjerneregler
 
