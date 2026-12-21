@@ -28,6 +28,8 @@ import no.nav.aap.tilgang.Rolle
 import no.nav.aap.unntaksvurdering.ansatt.AnsattInfoGateway
 import no.nav.aap.unntaksvurdering.ansatt.AnsattNavnOgEnhet
 import no.nav.aap.unntaksvurdering.arenaoppslag.ArenaoppslagGateway
+import no.nav.aap.unntaksvurdering.arenaoppslag.Unntaksvurderingskandidat
+import no.nav.aap.unntaksvurdering.jobb.LederGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveGateway
 import no.nav.aap.unntaksvurdering.oppgave.OppgaveIkkeOppdatertException
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112OppdatertHendelse
@@ -41,8 +43,6 @@ import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.SENDT_TILB
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.TIL_BESLUTNING
 import no.nav.aap.unntaksvurdering.oppgave.Vurdering1112Oppgavestatus.ÅPEN
 import org.assertj.core.api.Assertions.assertThat
-import org.postgresql.ds.PGSimpleDataSource
-import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.SQLException
 import java.time.LocalDate
 import java.util.Date
@@ -82,6 +82,14 @@ class AppTest {
             else -> null
         }
 
+        override suspend fun hentUnntaksvurderingskandidater() = emptyList<Unntaksvurderingskandidat>()
+
+        override fun close() {}
+    }
+
+    // Den nattlige jobben testes i OpprettKandidaterJobbTest
+    private val ikkeLeder = object : LederGateway {
+        override suspend fun erLeder() = false
         override fun close() {}
     }
 
@@ -122,7 +130,10 @@ class AppTest {
     private fun testApp(test: suspend ApplicationTestBuilder.(HttpClient, DataSource) -> Unit) = testApplication {
         val dataSource = nyDatabase()
         application {
-            server(dataSource, arenaoppslagGateway, tilgangGateway, pdlGateway, ansattInfoGateway, oppgaveGateway, texasKlient)
+            server(
+                dataSource, arenaoppslagGateway, tilgangGateway, pdlGateway, ansattInfoGateway, oppgaveGateway,
+                ikkeLeder, texasKlient,
+            )
         }
         val client = createClient { install(ContentNegotiation) { jackson() } }
         test(client, dataSource)
@@ -577,22 +588,7 @@ class AppTest {
         }
 
     private companion object {
-        // Én container for alle testene, men egen database per test så de ikke påvirker hverandre
-        val postgres by lazy { PostgreSQLContainer("postgres:17").apply { start() } }
-
-        fun nyDatabase(): DataSource {
-            val navn = "test_${UUID.randomUUID().toString().replace("-", "")}"
-            postgres.createConnection("").use { con -> con.createStatement().use { it.execute("CREATE DATABASE $navn") } }
-            return PGSimpleDataSource().apply {
-                setURL(postgres.jdbcUrl.replace("/${postgres.databaseName}", "/$navn"))
-                user = postgres.username
-                password = postgres.password
-            }
-        }
-    }
-
-    private fun DataSource.tell(sql: String): Int = connection.use { con ->
-        con.createStatement().use { stmt -> stmt.executeQuery(sql).use { rs -> rs.next(); rs.getInt(1) } }
+        fun nyDatabase(): DataSource = TestDatabase.ny()
     }
 
     private fun saksbehandlerToken(navIdent: String = "Z999999") = token(

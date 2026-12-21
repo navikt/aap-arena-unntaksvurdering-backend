@@ -146,6 +146,9 @@ fun Route.vurdering1112Routes(
                         call.respond(HttpStatusCode.Created, resultat.behandling.tilDto())
                     is OpprettResultat.ÅpenBehandlingFinnes ->
                         call.respond(HttpStatusCode.OK, resultat.behandling.tilDto())
+                    // Kan ikke skje her, fordi triggeren ikke sender vedtak
+                    is OpprettResultat.VedtaketErBehandlet ->
+                        call.respond(HttpStatusCode.OK, resultat.behandling.tilDto())
                     OpprettResultat.SakFinnesIkkeIArena ->
                         call.svarFeil(HttpStatusCode.NotFound, "Fant ikke saken i Arena")
                 }
